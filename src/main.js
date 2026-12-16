@@ -1,0 +1,738 @@
+import * as THREE from 'three';
+import { createPistol } from './pistol.js';
+import { createShotgun } from './shotgun.js';
+import { createPumpShotgun } from './pump.js';
+import { createFlamer } from './flamer.js';
+import { createDragonCrate } from './dragon.js';
+import { createFires } from './fire.js';
+import { createPlayer } from './player.js';
+import { createSerum } from './serum.js';
+import { renderIcon } from './icon.js';
+import { flash, flashSlot, setAmmo, setBossHealth, setHealth, setSlot, setThrowSlot, slotOfKey } from './hud.js';
+import { closeMenu, isMenuOpen, openMenu, THROW_KEYS } from './menu.js';
+import { ARENA, createWorld, fenceArena, inSafeZone } from './world.js';
+import { addCollider, groundHeight, isBlocked, moveBy, openSpot, removeCollider } from './collision.js';
+import { createHoles } from './holes.js';
+import { createHorde } from './horde.js';
+import { createBossFight } from './bossfight.js';
+import { createEffects } from './effects.js';
+import { createThrowables, THROWABLES } from './throwables.js';
+import { createMachete, MACHETE } from './machete.js';
+
+const PLAYER_SPEED = 6;
+const DODGE_SPEED = 12;
+const DODGE_COOLDOWN = 0.8;
+const MOUSE_SENSITIVITY = 0.002;
+const CAMERA_PIVOT = 1.5;
+const CAMERA_OFFSET = new THREE.Vector3(0, 0.45, 3.4);
+const CAMERA_GAP = 0.2;
+const AIM_DISTANCE = 40;
+const AIM_HOLD = 1.5;
+const BITE_BACK = 0.35;
+const MAX_HEALTH = 4;
+const START_LIVES = 1;
+const START_SERUMS = 1;
+const START_THROWABLES = 3;
+const PLAYER_RADIUS = 0.3;
+const PICKUP_RANGE = 1.8;
+const FLAME_RANGE = 7;
+const FLAME_ANGLE = 0.3;
+const FLAME_DPS = 6;
+const CRATES = 8;
+const CRATE_RANGE = [8, 50];
+const CRATE_RESPAWN = 30;
+const SHELLS_PER_CRATE = 6;
+const WALL_GAP = 0.15;
+const DEATH_PAUSE = 1;
+const BLOWN_UP_PAUSE = 2;
+const REVIVE_AT = new THREE.Vector3(0, 0, -17);
+const MACHETE_AT = new THREE.Vector3(0.8, 0, -14);
+const MACHETE_DEPTH = 0.55;
+const STUMP_DRIPS = 20;
+const STUMP_MOTES = 12;
+const COMBO_GAP = 0.6;
+const UP = new THREE.Vector3(0, 1, 0);
+const SUN_OFFSET = new THREE.Vector3(15, 25, 10);
+
+const msg = document.getElementById('msg');
+const crosshair = document.getElementById('crosshair');
+const hint = document.getElementById('hint');
+const cutscene = document.getElementById('cutscene');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x202428);
+scene.fog = new THREE.Fog(0x202428, 25, 90);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 600);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xbbccff, 0x332211, 1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 120 });
+scene.add(sun, sun.target);
+
+const world = createWorld(scene);
+const addHole = createHoles(scene);
+const effects = createEffects(scene);
+const player = createPlayer(scene);
+player.position.set((ARENA.minX + ARENA.maxX) / 2, 0, ARENA.maxZ - 5);
+
+let kills = 0;
+const horde = createHorde(scene, (zombie) => takeHit(zombie));
+const boss = horde.zombies.find((z) => z.boss);
+const bossHp = boss.hp;
+const openArena = fenceArena();
+const bossFight = createBossFight(scene, boss, { hit: takeHit, pin: pinPlayer });
+
+function hurtZombie(zombie, damage) {
+  const phase = zombie.phase;
+  const killed = horde.hurt(zombie, damage);
+  if (killed) kills++;
+  if (zombie !== boss) return;
+
+  setBossHealth(boss.hp / bossHp, boss.phase);
+  if (boss.phase > phase) notice = { text: 'BOSS 进入第二阶段！', time: 4 };
+  if (!killed) return;
+  openArena();
+  firing = false;
+  document.exitPointerLock();
+  playCutscene('assets/boss-death.mp4', () => showMessage('BOSS 死了，空气墙消失了！点击继续'));
+}
+const thrower = createThrowables(scene, effects, horde, hurtZombie, blowUp);
+const fires = createFires(scene, horde, hurtZombie);
+
+const sideView = (gun) => {
+  gun.rotation.y = -Math.PI / 2;
+  return gun;
+};
+
+// `spread` is the tangent of the widest pellet angle; `hole` is the bullet hole size in meters.
+// `slot` is the menu slot the gun goes into; `owned` turns true once the gun is picked up.
+// `hold` is where the player holds the gun, in the chest's frame. The flamethrower sprays while the button is held.
+const pump = createPumpShotgun();
+const shotgun = {
+  name: '散弹枪', slot: 'primary', owned: false, model: pump.model, pump, icon: renderIcon(sideView(createShotgun()), [256, 128]),
+  damage: 2, pellets: 15, spread: 0.08, hole: 0.08, kick: 0.35, hold: [-0.12, 0.22, 0.32],
+};
+const pistol = {
+  name: '手枪', slot: 'secondary', owned: true, model: createPistol(), icon: renderIcon(sideView(createPistol()), [256, 128]),
+  damage: 1, pellets: 1, spread: 0, hole: 0.12, kick: 0.2, hold: [-0.04, 0.24, 0.42],
+};
+const flamer = {
+  name: '喷火枪', slot: 'special', owned: true, model: createFlamer(), icon: renderIcon(sideView(createFlamer()), [256, 128]),
+  sprays: true, kick: 0, hold: [-0.08, 0.14, 0.2],
+};
+const weapons = [shotgun, pistol, flamer];
+const loadout = { primary: null, secondary: pistol, special: flamer };
+for (const w of weapons) player.holder.add(w.model);
+
+const flameLight = new THREE.PointLight(0xff8030, 0, 9);
+scene.add(flameLight);
+
+let weapon;
+let recoil = 0;
+let firing = false;
+let aimTime = 0;
+let dragonShells = 0;
+let dragonLoaded = false;
+
+function showAmmo() {
+  const dragon = `龙息弹 ×${dragonShells}`;
+  const [loaded, other] = dragonLoaded ? [dragon, '普通弹'] : ['普通弹', dragon];
+  setAmmo(weapon !== shotgun ? '' : dragonShells > 0 ? `${loaded}（R 换${other}）` : loaded);
+}
+
+function selectWeapon(next) {
+  weapon = next;
+  for (const w of weapons) w.model.visible = w === weapon;
+  player.carry(weapon.model, weapon.hold);
+  showAmmo();
+}
+selectWeapon(pistol);
+
+const serumModel = createSerum().group;
+serumModel.rotation.z = -0.45;
+const items = { serum: { name: '血清', icon: renderIcon(serumModel, [128, 128]), count: START_SERUMS } };
+const throwables = Object.fromEntries(Object.entries(THROWABLES).map(([id, t]) => {
+  const model = t.create();
+  model.rotation.z = -0.3;
+  return [id, { name: t.name, icon: renderIcon(model, [128, 128]), count: START_THROWABLES }];
+}));
+const slots = { items: ['serum', null, null, null], throwables: ['grenade', 'gas', 'fire'] };
+
+// The machete for the right arm's stump stands stuck in the ground as `pickup` once the arm is lost, a few steps ahead
+// of where the player wakes, and blocks the way like a post until picked up.
+const machete = { ...MACHETE, owned: false, fused: false, pickup: null, collider: null };
+
+function showSlots() {
+  slots.items.forEach((id, i) => setSlot(i, id && items[id].icon, id ? items[id].count : 0));
+  slots.throwables.forEach((id, i) => setThrowSlot(i, id && throwables[id].icon, id ? throwables[id].count : 0));
+}
+showSlots();
+
+const menuState = {
+  loadout, guns: weapons, items, throwables, slots, machete,
+
+  equip(gun) {
+    loadout[gun.slot] = gun;
+    selectWeapon(gun);
+  },
+
+  fuse() {
+    machete.fused = true;
+    player.wield(createMachete(), machete.ready);
+  },
+
+  assign(list, index, id) {
+    const old = slots[list].indexOf(id);
+    if (old >= 0) slots[list][old] = null;
+    slots[list][index] = id;
+    showSlots();
+  },
+};
+
+const pivot = () => player.position.clone().setY(player.position.y + CAMERA_PIVOT);
+const viewRay = new THREE.Raycaster();
+
+// Pulls `eye` toward `from` until no wall stands between them.
+function unblock(from, eye) {
+  const direction = eye.clone().sub(from);
+  const distance = direction.length();
+  viewRay.set(from, direction.normalize());
+  viewRay.far = distance;
+  const hit = viewRay.intersectObject(world).find((h) => !h.object.material.transparent);
+  return hit ? from.addScaledVector(direction, Math.max(0, hit.distance - CAMERA_GAP)) : eye;
+}
+
+function follow() {
+  const offset = CAMERA_OFFSET.clone().applyEuler(camera.rotation);
+  camera.position.copy(unblock(pivot(), pivot().add(offset)));
+}
+
+let health = MAX_HEALTH;
+let lives = START_LIVES;
+let gameOver = false;
+let death = null;
+
+// The player falls on its back with its feet toward `from`, watched from the side around `target`, and the score
+// shows `scoreAt` seconds later under `cause`. `killer` is the zombie that bites the body, if any.
+function endGame({ from, target, killer = null, scoreAt, cause }) {
+  gameOver = true;
+  firing = false;
+  document.exitPointerLock();
+
+  const toward = from.clone().sub(player.position).setY(0).normalize();
+  const side = new THREE.Vector3(toward.z, 0, -toward.x);
+  const eye = unblock(target.clone(), target.clone().addScaledVector(side, 2.8).setY(target.y + 1.2));
+  death = { target, eye, killer, scoreAt, cause, time: 0 };
+  player.die(from);
+}
+
+// Stepping on a mine kills the player at once, whatever health and lives are left.
+function blowUp() {
+  if (gameOver) return;
+  lives = 0;
+  setHealth(0, 0);
+  flash('#fa0e');
+  const ahead = new THREE.Vector3(0, 0, 1).applyAxisAngle(UP, player.group.rotation.y).add(player.position);
+  endGame({ from: ahead, target: player.position.clone().setY(player.position.y + 0.4), scoreAt: BLOWN_UP_PAUSE, cause: '你踩到地雷被炸死了' });
+}
+
+// Each emptied health bar costs one life and refills the bar; losing the last life ends the game:
+// the player falls on its back and the zombie that landed the blow bites the body, seen from the side.
+// The boss instead cuts off the right forearm, and the player revives infected. A dodging player takes no hit.
+function takeHit(zombie) {
+  if (gameOver || player.dodging) return;
+  flash('#f005');
+  health--;
+  if (health === 0) {
+    lives--;
+    if (lives > 0) health = MAX_HEALTH;
+  }
+  setHealth(health / MAX_HEALTH, lives);
+  if (lives > 0) return;
+
+  if (zombie === boss) return chopArm();
+  const toZombie = zombie.group.position.clone().sub(player.position).setY(0).normalize();
+  const bite = player.position.clone().addScaledVector(toZombie, -BITE_BACK);
+  const target = bite.clone().addScaledVector(toZombie, 0.4).setY(player.position.y + 0.4);
+  const scoreAt = zombie.clips.feed.duration + DEATH_PAUSE;
+  endGame({ from: zombie.group.position, target, killer: zombie, scoreAt, cause: '你被丧尸咬死了' });
+  horde.feed(zombie, bite);
+}
+
+// Plays the video `src` over the game, which waits behind it, then calls `done()`.
+function playCutscene(src, done) {
+  cutscene.src = src;
+  cutscene.hidden = false;
+  cutscene.onended = () => {
+    cutscene.hidden = true;
+    done();
+  };
+  cutscene.play().catch(() => {
+    cutscene.muted = true;
+    cutscene.play();
+  });
+}
+
+// The cutscene shows the boss cutting off the fallen player's right forearm; the player wakes up infected.
+function chopArm() {
+  endGame({ from: boss.group.position, target: player.position.clone().setY(player.position.y + 0.4), scoreAt: Infinity, cause: '' });
+  player.loseArm();
+  playCutscene('assets/chop.mp4', revive);
+}
+
+// The stump drips blood and gives off glowing motes of the infection.
+function ooze(dt) {
+  const at = player.stump.getWorldPosition(new THREE.Vector3());
+  if (Math.random() < dt * STUMP_DRIPS) effects.emit('blood', at, new THREE.Vector3());
+  if (Math.random() < dt * STUMP_MOTES) effects.emit('rot', at, new THREE.Vector3().randomDirection().multiplyScalar(0.3));
+}
+
+// The infected player wakes up inside the 天龙城 gate at full health. The boss and the arena's wall are gone,
+// and the machete stands in the ground ahead.
+function revive() {
+  gameOver = false;
+  death = null;
+  health = MAX_HEALTH;
+  lives = START_LIVES;
+  setHealth(1, lives);
+  horde.remove(boss);
+  setBossHealth(0);
+  openArena();
+  dropMachete();
+
+  player.position.copy(REVIVE_AT);
+  feet = 0;
+  camera.rotation.set(0, Math.PI, 0);
+  player.revive(0);
+  place(0, new THREE.Vector3());
+  showMessage('你被感染了，在天龙城门口醒来，右手从胳膊肘断了，只能用左手拿枪。前面地上插着一把大砍刀，按 E 拔起来，按回车装到右手上，F 连砍，G 杵。点击继续');
+}
+
+let combo = 0;
+let comboWait = 0;
+let queued = null;
+
+// Swings the fused machete: a 'combo' swing goes on through its combo, unless COMBO_GAP passed since the last swing
+// ended, and a 'stab' stabs. Pressed during a swing, the next one waits for it to end. Each cut hurts every zombie
+// within the move's reach and arc.
+function slash(kind) {
+  if (!machete.fused) return;
+  if (player.slashing) queued = kind;
+  if (player.busy) return;
+
+  let move = machete.stab;
+  if (kind === 'combo') {
+    if (comboWait <= 0) combo = 0;
+    move = machete.combo[combo];
+    combo = (combo + 1) % machete.combo.length;
+  }
+  comboWait = move.time + COMBO_GAP;
+  aimTime = AIM_HOLD;
+
+  player.slash(move, () => {
+    const hit = horde.zombies.filter((zombie) => {
+      const to = zombie.group.position.clone().sub(player.position).setY(0);
+      const off = Math.atan2(to.x, to.z) - player.group.rotation.y;
+      return to.length() < move.reach && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < move.arc;
+    });
+    for (const zombie of hit) hurtZombie(zombie, move.damage);
+    if (hit.length > 0) markHit();
+  });
+}
+
+let pinTime = 0;
+
+// Returns whether the player was pinned.
+function pinPlayer(by, time) {
+  if (gameOver || player.dodging) return false;
+  pinTime = time;
+  firing = false;
+  player.pin(by.group.position);
+  return true;
+}
+
+let dodgeWait = 0;
+const dodgeVelocity = new THREE.Vector3();
+
+// Dashes the way the player runs, or backward when standing still.
+function dodge() {
+  if (player.busy || dodgeWait > 0) return;
+  const way = runDirection();
+  if (way.lengthSq() === 0) way.set(0, 0, 1).applyAxisAngle(UP, camera.rotation.y);
+  dodgeVelocity.copy(way).multiplyScalar(DODGE_SPEED);
+  dodgeWait = DODGE_COOLDOWN;
+  player.dodge();
+}
+
+function useSlot(index) {
+  flashSlot(index);
+  const serum = items.serum;
+  if (slots.items[index] !== 'serum' || serum.count === 0 || player.busy) return;
+
+  serum.count--;
+  showSlots();
+  player.inject(() => {
+    health = MAX_HEALTH;
+    setHealth(1, lives);
+    flash('#4f43');
+  });
+}
+
+function throwSlot(index) {
+  const id = slots.throwables[index];
+  if (!id || throwables[id].count === 0 || player.busy) return;
+
+  throwables[id].count--;
+  showSlots();
+  aimTime = AIM_HOLD;
+  player.throw(THROWABLES[id].create(), () => {
+    const hand = player.hand.getWorldPosition(new THREE.Vector3());
+    thrower.throwItem(id, hand, camera.getWorldDirection(new THREE.Vector3()));
+  });
+}
+
+const raycaster = new THREE.Raycaster();
+
+// Pellets fill a circle around the aim point: one pellet in each equal slice of angle, at a random radius.
+function pelletDirection(i) {
+  const angle = ((i + Math.random()) / weapon.pellets) * Math.PI * 2;
+  const radius = weapon.spread * Math.sqrt(Math.random());
+  return new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, -1).normalize().applyQuaternion(camera.quaternion);
+}
+
+function firstHit(direction) {
+  raycaster.set(camera.position, direction);
+  const targets = [world, ...horde.zombies.map((z) => z.group)];
+  return raycaster.intersectObjects(targets).find((h) => !h.object.material.transparent);
+}
+
+// A dragon's breath shell flares at the muzzle, and each of its pellets lights a fire where it hits:
+// on a zombie the fire sticks to it, on a wall it stands out by WALL_GAP so the wall does not cut it.
+function fireDragonShell() {
+  dragonShells--;
+  dragonLoaded = dragonShells > 0;
+  showAmmo();
+  const muzzle = shotgun.model.userData.muzzle;
+  fires.ignite(muzzle.getWorldPosition(new THREE.Vector3()), { parent: muzzle, size: 0.4, life: 0.3 });
+}
+
+function burn(hit, zombie) {
+  if (zombie) return fires.ignite(hit.point, { zombie, size: 0.8 + Math.random() * 0.3 });
+  const out = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).setY(0);
+  fires.ignite(hit.point.clone().addScaledVector(out, WALL_GAP), { size: 0.7 + Math.random() * 0.5 });
+}
+
+// Shots go along the camera's aim but start level with the player, so nothing behind the player is hit.
+function shoot() {
+  if (weapon.pump && !weapon.pump.ready) return;
+  weapon.pump?.fire();
+  recoil = 1;
+  raycaster.near = camera.position.distanceTo(pivot());
+  const dragon = weapon === shotgun && dragonLoaded;
+  if (dragon) fireDragonShell();
+
+  const hit = new Set();
+  for (let i = 0; i < weapon.pellets; i++) {
+    const direction = pelletDirection(i);
+    const first = firstHit(direction);
+    if (!first) continue;
+
+    const zombie = horde.zombieOf(first.object);
+    if (dragon) burn(first, zombie);
+    if (zombie) hit.add(zombie);
+    else addHole(first, direction, weapon.hole);
+  }
+  for (const zombie of hit) hurtZombie(zombie, weapon.damage);
+  if (hit.size > 0) markHit();
+}
+
+function markHit() {
+  crosshair.style.background = 'red';
+  setTimeout(() => (crosshair.style.background = ''), 100);
+}
+
+// Flames leave the nozzle and burn every zombie inside a cone along the aim.
+function spray(dt) {
+  aimTime = AIM_HOLD;
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  const muzzle = flamer.model.userData.muzzle.getWorldPosition(new THREE.Vector3());
+  for (let i = 0; i < 3; i++) {
+    const jitter = new THREE.Vector3().randomDirection().multiplyScalar(1.2);
+    effects.emit('fire', muzzle, forward.clone().multiplyScalar(12).add(jitter));
+  }
+  flameLight.position.copy(muzzle).addScaledVector(forward, 2);
+  flameLight.intensity = 6 + Math.random() * 4;
+
+  for (const zombie of [...horde.zombies]) {
+    const to = zombie.group.position.clone().setY(1.2).sub(muzzle);
+    if (to.length() < FLAME_RANGE && to.angleTo(forward) < FLAME_ANGLE) hurtZombie(zombie, FLAME_DPS * dt);
+  }
+}
+
+// The shotgun floats and spins at a random open spot on the ground until it is picked up.
+const pickup = new THREE.Group();
+pickup.add(sideView(createShotgun()), new THREE.PointLight(0xffd060, 3, 5));
+const [pickupX, pickupZ] = openSpot(8, 30, 0.6);
+pickup.position.set(pickupX, 0.8, pickupZ);
+scene.add(pickup);
+
+// Crates of dragon's breath shells lie at random spots; each one taken is replaced elsewhere after CRATE_RESPAWN.
+const crates = [];
+const crateRespawns = [];
+
+function dropCrate() {
+  const crate = createDragonCrate();
+  const [x, z] = openSpot(...CRATE_RANGE, 0.6);
+  crate.position.set(x, 0, z);
+  crate.rotation.y = Math.random() * Math.PI * 2;
+  scene.add(crate);
+  crates.push(crate);
+}
+for (let i = 0; i < CRATES; i++) dropCrate();
+
+function dropMachete() {
+  const { x, z } = MACHETE_AT;
+  machete.pickup = createMachete();
+  machete.pickup.position.set(x, MACHETE_DEPTH, z);
+  machete.pickup.rotation.set(0.08, 0.6, 0.12);
+  machete.collider = addCollider(x - 0.1, x + 0.1, z - 0.1, z + 0.1, 1);
+  scene.add(machete.pickup);
+}
+
+const reachable = (object) => Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z) < PICKUP_RANGE;
+const nearPickup = () => !shotgun.owned && reachable(pickup);
+const nearCrate = () => crates.find(reachable);
+const nearMachete = () => machete.pickup && reachable(machete.pickup);
+
+let notice = { text: '', time: 0 };
+
+function pickUp() {
+  if (nearMachete()) {
+    scene.remove(machete.pickup);
+    removeCollider(machete.collider);
+    machete.pickup = null;
+    machete.owned = true;
+    notice = { text: '捡到大砍刀！按回车打开主菜单，点右手圆格装上', time: 4 };
+    return;
+  }
+
+  const crate = nearCrate();
+  if (crate) {
+    scene.remove(crate);
+    crates.splice(crates.indexOf(crate), 1);
+    crateRespawns.push(CRATE_RESPAWN);
+    dragonShells += SHELLS_PER_CRATE;
+    showAmmo();
+    const use = shotgun.owned ? '拿散弹枪时按 R 换上' : '捡到散弹枪才能用';
+    notice = { text: `捡到龙息弹 ×${SHELLS_PER_CRATE}！${use}`, time: 4 };
+    return;
+  }
+
+  if (!nearPickup()) return;
+  shotgun.owned = true;
+  scene.remove(pickup);
+  notice = { text: '捡到散弹枪！按回车打开主菜单，点主枪格装上', time: 4 };
+}
+
+const isPlaying = () => document.pointerLockElement === renderer.domElement;
+
+function showMessage(text) {
+  msg.textContent = text;
+  msg.style.display = text ? 'grid' : 'none';
+}
+
+const scoreShown = () => msg.style.display === 'grid';
+
+function toggleMenu() {
+  if (isMenuOpen()) {
+    closeMenu();
+    showMessage('已暂停，点击继续');
+    renderer.domElement.requestPointerLock();
+  } else {
+    openMenu(menuState);
+    showMessage('');
+    document.exitPointerLock();
+  }
+}
+
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  if (gameOver || !cutscene.hidden) return;
+  if (e.code === 'Enter') {
+    e.preventDefault();
+    if (!e.repeat) toggleMenu();
+    return;
+  }
+  if (e.code === 'Escape' && isMenuOpen()) {
+    closeMenu();
+    showMessage('已暂停，点击继续');
+    return;
+  }
+  if (!isPlaying()) return;
+
+  keys.add(e.code);
+  if (slotOfKey(e.code) >= 0) useSlot(slotOfKey(e.code));
+  if (THROW_KEYS.includes(e.code) && !e.repeat) throwSlot(THROW_KEYS.indexOf(e.code));
+  if (e.code === 'Digit1' && loadout.primary) selectWeapon(loadout.primary);
+  if (e.code === 'Digit2' && loadout.secondary) selectWeapon(loadout.secondary);
+  if (e.code === 'Digit3' && loadout.special) selectWeapon(loadout.special);
+  if (e.code === 'KeyE') pickUp();
+  if (e.code === 'KeyM' && !e.repeat) dodge();
+  if (e.code === 'KeyF' && !e.repeat) slash('combo');
+  if (e.code === 'KeyG' && !e.repeat) slash('stab');
+  if (e.code === 'KeyR' && weapon === shotgun && dragonShells > 0) {
+    dragonLoaded = !dragonLoaded;
+    showAmmo();
+  }
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('click', () => {
+  if (!cutscene.hidden) return;
+  if (gameOver) {
+    if (scoreShown()) location.reload();
+  } else if (!isPlaying() && !isMenuOpen()) renderer.domElement.requestPointerLock();
+});
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('mousedown', (e) => {
+  if (!isPlaying() || e.button !== 0 || player.busy) return;
+  aimTime = AIM_HOLD;
+  if (weapon.sprays) firing = true;
+  else shoot();
+});
+addEventListener('mouseup', (e) => {
+  if (e.button === 0) firing = false;
+});
+document.addEventListener('pointerlockchange', () => {
+  keys.clear();
+  firing = false;
+  if (!gameOver) showMessage(isPlaying() || isMenuOpen() ? '' : '已暂停，点击继续');
+});
+addEventListener('mousemove', (e) => {
+  if (!isPlaying()) return;
+  camera.rotation.y -= e.movementX * MOUSE_SENSITIVITY;
+  camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - e.movementY * MOUSE_SENSITIVITY, -1.2, 0.9);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+let feet = 0;
+let survived = 0;
+
+// Puts the camera behind the player and the sun's shadow box around it, then poses the player running at `velocity`.
+// For AIM_HOLD after a shot or a throw, the player aims at the crosshair, except while dodging; otherwise it faces where it runs.
+function place(dt, velocity) {
+  follow();
+  sun.target.position.copy(player.position);
+  sun.position.copy(player.position).add(SUN_OFFSET);
+  aimTime -= dt;
+  const aim = aimTime > 0 && !player.dodging
+    ? camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), AIM_DISTANCE)
+    : null;
+  player.update(dt, { velocity, aim });
+}
+
+// The unit direction WASD runs along the camera's heading, or zero.
+function runDirection() {
+  const way = new THREE.Vector3(keys.has('KeyD') - keys.has('KeyA'), 0, keys.has('KeyS') - keys.has('KeyW'));
+  return way.normalize().applyAxisAngle(UP, camera.rotation.y);
+}
+
+function update(dt) {
+  survived += dt;
+  dodgeWait -= dt;
+  comboWait -= dt;
+  if (queued && !player.busy) {
+    slash(queued);
+    queued = null;
+  }
+  if (pinTime > 0) {
+    pinTime -= dt;
+    if (pinTime <= 0) player.rise();
+  }
+
+  const velocity = player.dodging ? dodgeVelocity.clone()
+    : player.down ? new THREE.Vector3()
+    : runDirection().multiplyScalar(PLAYER_SPEED);
+  if (velocity.lengthSq() > 0) {
+    moveBy(player.position, velocity.clone().multiplyScalar(dt), PLAYER_RADIUS, (x, z, r) => isBlocked(x, z, r, feet));
+  }
+  feet = groundHeight(player.position.x, player.position.z, feet);
+  player.position.y += (feet - player.position.y) * Math.min(1, dt * 15);
+
+  pump.update(dt);
+  place(dt, velocity);
+
+  pickup.rotation.y += dt * 1.5;
+  pickup.position.y = 0.8 + Math.sin(survived * 2) * 0.1;
+  if (player.armless && !machete.fused) ooze(dt);
+  for (let i = 0; i < crateRespawns.length; i++) crateRespawns[i] -= dt;
+  while (crateRespawns[0] <= 0) {
+    crateRespawns.shift();
+    dropCrate();
+  }
+  notice.time -= dt;
+  hint.textContent = notice.time > 0 ? notice.text
+    : nearPickup() ? '按 E 捡起散弹枪'
+    : nearCrate() ? '按 E 捡起龙息弹'
+    : nearMachete() ? '按 E 拔起大砍刀'
+    : '';
+
+  flameLight.intensity = 0;
+  if (firing && weapon.sprays && !player.busy) spray(dt);
+
+  const safe = inSafeZone(player.position.x, player.position.z);
+  horde.update(dt, { position: player.position, safe, alive: true });
+  bossFight.update(dt, player, true);
+}
+
+// A killer zombie bites the body once, flashing the screen red as the bite lands.
+function die(dt) {
+  hint.textContent = '';
+  flameLight.intensity = 0;
+  horde.update(dt, { position: player.position, safe: false, alive: false });
+  bossFight.update(dt, player, false);
+  player.update(dt);
+
+  camera.position.lerp(death.eye, Math.min(1, dt * 2));
+  camera.lookAt(death.target);
+
+  death.time += dt;
+  const bite = death.killer?.rig.clip.hit;
+  if (death.time >= bite && death.time - dt < bite) flash('#c00d');
+  if (player.armless && !machete.fused) ooze(dt);
+
+  if (death.time > death.scoreAt && !scoreShown()) {
+    showMessage(`${death.cause}！击杀 ${kills}，存活 ${survived.toFixed(1)} 秒，点击重来`);
+  }
+}
+
+place(0, new THREE.Vector3());
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (gameOver) die(dt);
+  else if (isPlaying()) update(dt);
+  if (gameOver || isPlaying()) {
+    effects.update(dt);
+    thrower.update(dt, player.position);
+    fires.update(dt);
+  }
+
+  recoil = Math.max(0, recoil - dt * 5);
+  weapon.model.rotation.x = recoil * weapon.kick;
+  renderer.render(scene, camera);
+});

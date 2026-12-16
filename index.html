@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <title>丧尸爆发</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: sans-serif; color: #fff; }
+    #hud * { box-sizing: border-box; }
+    #hud > * { position: fixed; }
+    #hud .panel { border: 2px solid #eee; background: #fff2; }
+    #hud .icon { width: 22px; height: 22px; border: 2px solid #eee; border-radius: 50%; font: 13px/18px sans-serif; text-align: center; }
+
+    #map { top: 5%; right: 3%; width: 15%; height: 20%; }
+    #map-icon { top: calc(5% - 20px); right: calc(18% - 2px); }
+    #radar { right: 2%; bottom: 4%; width: 28vh; height: 28vh; border-radius: 50%; }
+    #radar-icon { right: 1%; bottom: 2%; }
+
+    #lives { top: 74%; left: 2%; display: flex; gap: 0.5vw; }
+    #lives b { width: 1.4vw; height: 1.8vw; border-radius: 50%; background: #d22; }
+    #health { --hp: 100%; top: 78%; left: 1.5%; width: 10vw; height: 2.2vh; background: linear-gradient(to right, #d22 var(--hp), #fff3 var(--hp)); transform: rotate(4deg); clip-path: polygon(0 0, 85% 0, 100% 100%, 0 100%); }
+
+    #slots { top: 83%; left: 1.8%; display: flex; gap: 1.9vw; }
+    #slots .slot { display: flex; flex-direction: column; align-items: center; gap: 0.8vh; }
+    #slots .box { position: relative; width: 3.8vw; height: 3.8vw; border: 2px solid #eee; background: #fff2; }
+    #slots .box img { width: 100%; height: 100%; }
+    #slots .box span { position: absolute; right: 3px; bottom: 0; font-size: 12px; }
+    #slots .used .box { border-color: #fd4; background: #fd46; }
+    #slots svg { width: 2.8vw; height: 2.8vw; }
+
+    #wide { top: 82.5%; left: 23.5%; width: 10.7%; height: 9%; display: flex; gap: 4%; padding: 4px; }
+    #wide .box { position: relative; flex: 1; border: 1px solid #eee8; }
+    #wide .box::before { content: attr(data-key); position: absolute; left: 3px; top: 0; font-size: 11px; opacity: 0.7; }
+    #wide .box img { width: 100%; height: 100%; object-fit: contain; }
+    #wide .box span { position: absolute; right: 2px; bottom: 0; font-size: 12px; }
+    #ammo { top: 78.5%; left: 23.5%; font-size: 15px; text-shadow: 0 0 3px #000; }
+    #boss { --hp: 100%; top: 5%; left: 30%; width: 40%; height: 1.6vh; border: 2px solid #eee; background: linear-gradient(to right, #b2e var(--hp), #0006 var(--hp)); }
+    #boss::before { content: 'BOSS'; position: absolute; bottom: 140%; font-size: 15px; text-shadow: 0 0 3px #000; }
+    #boss[data-phase="2"] { background: linear-gradient(to right, #e22 var(--hp), #0006 var(--hp)); }
+    #boss[data-phase="2"]::before { content: 'BOSS · 第二阶段'; color: #f66; }
+    #temp { top: 82.5%; left: 37.3%; width: 23.3%; height: 10.4%; display: flex; }
+    #temp .bar { position: absolute; top: -2px; left: -2px; width: 75%; height: 1vh; background: #000; }
+    #temp .half { flex: 1; border-right: 2px solid #eee; padding: 1.5vh 0.6vw; text-align: right; }
+    #temp .half:last-child { border: 0; }
+
+    #flash { position: fixed; inset: 0; pointer-events: none; }
+    #crosshair { position: fixed; top: 50%; left: 50%; width: 4px; height: 4px; margin: -2px; background: #fff; border-radius: 50%; }
+    #cutscene { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+    #msg { position: fixed; inset: 0; display: grid; place-items: center; font-size: 32px; text-align: center; background: #0008; cursor: pointer; }
+    #hint { position: fixed; top: 62%; width: 100%; text-align: center; font-size: 20px; text-shadow: 0 0 4px #000; pointer-events: none; }
+
+    #menu { --slime: #8fc23e; position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 6vw; color: #cfe8a8;
+      background: url(assets/textures/blood_drip.png) repeat-x 0 -3vh / auto 20vh, url(assets/textures/blood_drip.png) repeat-x 6vw -9vh / auto 28vh,
+        linear-gradient(#4a0605, transparent 9vh), radial-gradient(ellipse at 50% 45%, #26361a, #0a0f07 75%); }
+    #menu[hidden] { display: none; }
+    #menu h2 { margin: 0 0 5vh; text-align: center; font-size: 6vh; letter-spacing: 0.5em; color: #b9e070; text-shadow: 0 0 12px #5a8a1a, 0 4px 0 #6a0a08; }
+    #menu .columns { display: grid; grid-template-columns: 3fr 2fr; gap: 5vw; }
+    #menu section { display: flex; flex-direction: column; gap: 5vh; }
+    #menu .guns { display: grid; grid-template-columns: 1fr 1fr; gap: 2vw; }
+    #menu .items { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2vw; }
+    #menu .special { display: flex; justify-content: center; gap: 2vw; }
+    #menu .special .slot { width: auto; height: 25vh; aspect-ratio: 1; border-radius: 50%; }
+    #menu .special .slot img { inset: 20% 12% 28%; width: 76%; height: 52%; }
+    #menu .special .slot span { bottom: 14%; }
+    #menu .throws { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2vw; }
+    #menu .cell { display: flex; flex-direction: column; align-items: center; gap: 1vh; }
+    #menu .cell svg { width: 2.8vw; height: 2.8vw; }
+    #menu kbd { padding: 0.1em 0.6em; border: 2px solid var(--slime); border-radius: 4px; font: bold 16px sans-serif; }
+    #menu p { margin: 5vh 0 0; text-align: center; opacity: 0.7; }
+    #menu .slot { position: relative; width: 100%; aspect-ratio: 2; border: 2px solid var(--slime); border-radius: 6px; background: #142010cc; box-shadow: 0 0 14px #3a6a1655 inset; color: inherit; font: 15px sans-serif; cursor: pointer; }
+    #menu .items .slot, #menu .throws .slot { aspect-ratio: 1; }
+    #menu .slot:hover:enabled { border-color: #c8ff6a; background: #2c4a14cc; }
+    #menu .slot:disabled { opacity: 0.4; cursor: default; }
+    #menu .slot img { position: absolute; inset: 8% 8% 22%; width: 84%; height: 70%; object-fit: contain; }
+    #menu .slot span { position: absolute; left: 0; right: 0; bottom: 6%; }
+    #menu .picker { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 3vh; background: #050803ee; }
+    #menu .picker h3 { margin: 0; letter-spacing: 0.3em; }
+    #menu .options { display: flex; gap: 2vw; }
+    #menu .options .slot { width: 18vw; }
+    #menu .back { padding: 0.6em 2.5em; border: 2px solid var(--slime); background: none; color: inherit; font-size: 16px; cursor: pointer; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div id="map" class="panel"></div>
+    <div id="map-icon" class="icon">@</div>
+    <div id="radar" class="panel"></div>
+    <div id="radar-icon" class="icon">≡</div>
+    <div id="lives"><b></b><b></b><b></b></div>
+    <div id="health"></div>
+    <div id="slots"></div>
+    <div id="ammo"></div>
+    <div id="boss"></div>
+    <div id="wide" class="panel"></div>
+    <div id="temp" class="panel"><div class="bar"></div><div class="half"></div><div class="half">°C</div></div>
+  </div>
+  <div id="flash"></div>
+  <div id="crosshair"></div>
+  <div id="hint"></div>
+  <div id="msg">你被困在一块看不见墙的空地里，打死 BOSS 才能出去。点击开始：鼠标转向，WASD 移动，左键开枪（喷火枪按住喷），1 / 2 / 3 换枪，E 捡东西，R 换散弹枪子弹，M 闪避，方向键用物品，4 / 5 / 6 扔投掷物，回车主菜单，Esc 暂停</div>
+  <div id="menu" hidden></div>
+  <video id="cutscene" playsinline preload="auto" hidden></video>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
