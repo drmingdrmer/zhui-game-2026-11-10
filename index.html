@@ -2,6 +2,7 @@
 <html lang="zh">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>丧尸爆发</title>
   <style>
     body { margin: 0; overflow: hidden; font-family: sans-serif; color: #fff; }
@@ -77,6 +78,38 @@
     #menu .options { display: flex; gap: 2vw; }
     #menu .options .slot { width: 18vw; }
     #menu .back { padding: 0.6em 2.5em; border: 2px solid var(--slime); background: none; color: inherit; font-size: 16px; cursor: pointer; }
+
+    #msg, #menu, #cutscene { z-index: 9; }
+
+    #touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #touch[hidden], #touch button[hidden], #stick[hidden] { display: none; }
+    #touch .zone { position: fixed; pointer-events: auto; touch-action: none; }
+    #touch-zone-move { left: 0; top: 20%; width: 45%; height: 80%; }
+    #touch-zone-look { left: 45%; top: 0; width: 55%; height: 100%; }
+    #stick { position: fixed; width: 132px; height: 132px; margin: -66px 0 0 -66px; border: 2px solid #eee8; border-radius: 50%; background: #0003; pointer-events: none; }
+    #stick i { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; background: #fff9; box-shadow: 0 0 10px #000a; transform: translate(-50%, -50%); }
+    #touch button { position: fixed; padding: 0; color: #fff; font: 16px/1 sans-serif; letter-spacing: 0.1em; border: 2px solid #eee; border-radius: 50%; background: #0007; touch-action: none; pointer-events: auto; }
+    #touch button.down { background: #fff4; }
+    #touch #touch-fire { right: 26px; bottom: 32px; width: 108px; height: 108px; font-size: 20px; border-color: #ff8; }
+    #touch #touch-dodge { right: 150px; bottom: 44px; width: 82px; height: 82px; }
+    #touch #touch-pick { right: 36px; bottom: 156px; width: 84px; height: 84px; }
+    #touch #touch-shell { right: 136px; bottom: 142px; width: 78px; height: 78px; font-size: 14px; }
+    #touch #touch-cut { right: 236px; bottom: 40px; width: 88px; height: 88px; }
+    #touch #touch-stab { right: 240px; bottom: 144px; width: 74px; height: 74px; }
+    #touch #touch-menu { right: 16px; top: 14px; width: 88px; height: 46px; border-radius: 10px; }
+    #touch-guns { position: fixed; left: 12px; top: 22%; display: flex; flex-direction: column; gap: 8px; }
+    #touch #touch-guns button { position: static; width: 84px; height: 46px; border-radius: 10px; }
+    #touch #touch-guns button[aria-pressed="true"] { border-color: #c8ff6a; background: #2c4a14ee; color: #c8ff6a; }
+    #touch #touch-guns button.off { opacity: 0.35; }
+
+    body.touch { touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    body.touch #hud > * { pointer-events: none; }
+    body.touch #radar, body.touch #radar-icon, body.touch #map, body.touch #map-icon { display: none; }
+    body.touch #slots { gap: 1vw; z-index: 6; pointer-events: auto; }
+    body.touch #slots .box { width: 5vw; height: 5vw; }
+    body.touch #wide { left: 25.5vw; top: 80%; width: 14vw; height: 12%; z-index: 6; pointer-events: auto; }
+    body.touch #ammo { left: 25.5vw; }
+    body.touch #temp { left: 40.5vw; }
   </style>
   <script type="importmap">
     {

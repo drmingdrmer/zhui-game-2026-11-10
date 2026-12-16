@@ -18,6 +18,7 @@ import { createBossFight } from './bossfight.js';
 import { createEffects } from './effects.js';
 import { createThrowables, THROWABLES } from './throwables.js';
 import { createMachete, MACHETE } from './machete.js';
+import { createTouchUI } from './touch.js';
 
 const PLAYER_SPEED = 6;
 const DODGE_SPEED = 12;
@@ -58,6 +59,8 @@ const msg = document.getElementById('msg');
 const crosshair = document.getElementById('crosshair');
 const hint = document.getElementById('hint');
 const cutscene = document.getElementById('cutscene');
+// Tablets have no pointer lock and no keyboard, so they get on-screen touch controls instead.
+const isTouch = navigator.maxTouchPoints > 0 && matchMedia('(any-pointer: coarse)').matches;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x202428);
@@ -76,7 +79,7 @@ document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xbbccff, 0x332211, 1));
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.mapSize.set(isTouch ? 2048 : 4096, isTouch ? 2048 : 4096);
 Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 120 });
 scene.add(sun, sun.target);
 
@@ -104,7 +107,7 @@ function hurtZombie(zombie, damage) {
   if (!killed) return;
   openArena();
   firing = false;
-  document.exitPointerLock();
+  releasePlay();
   playCutscene('assets/boss-death.mp4', () => showMessage('BOSS 死了，空气墙消失了！点击继续'));
 }
 const thrower = createThrowables(scene, effects, horde, hurtZombie, blowUp);
@@ -181,6 +184,15 @@ showSlots();
 
 const menuState = {
   loadout, guns: weapons, items, throwables, slots, machete,
+  touch: isTouch,
+
+  close() {
+    closeMenu();
+    if (isTouch) {
+      showMessage('');
+      playing = true;
+    }
+  },
 
   equip(gun) {
     loadout[gun.slot] = gun;
@@ -228,7 +240,7 @@ let death = null;
 function endGame({ from, target, killer = null, scoreAt, cause }) {
   gameOver = true;
   firing = false;
-  document.exitPointerLock();
+  releasePlay();
 
   const toward = from.clone().sub(player.position).setY(0).normalize();
   const side = new THREE.Vector3(toward.z, 0, -toward.x);
@@ -274,13 +286,15 @@ function takeHit(zombie) {
 function playCutscene(src, done) {
   cutscene.src = src;
   cutscene.hidden = false;
-  cutscene.onended = () => {
+  const finish = () => {
     cutscene.hidden = true;
     done();
   };
+  cutscene.onended = finish;
+  // iOS only starts a video without a gesture when it is muted; if even that fails, skip the cutscene.
   cutscene.play().catch(() => {
     cutscene.muted = true;
-    cutscene.play();
+    cutscene.play().catch(finish);
   });
 }
 
@@ -316,7 +330,9 @@ function revive() {
   camera.rotation.set(0, Math.PI, 0);
   player.revive(0);
   place(0, new THREE.Vector3());
-  showMessage('你被感染了，在天龙城门口醒来，右手从胳膊肘断了，只能用左手拿枪。前面地上插着一把大砍刀，按 E 拔起来，按回车装到右手上，F 连砍，G 杵。点击继续');
+  showMessage(isTouch
+    ? '你被感染了，在天龙城门口醒来，右手从胳膊肘断了，只能用左手拿枪。前面地上插着一把大砍刀，点「拾取」拔起来，点「菜单」装到右手上，点「连砍」「杵」挥刀。点屏幕继续'
+    : '你被感染了，在天龙城门口醒来，右手从胳膊肘断了，只能用左手拿枪。前面地上插着一把大砍刀，按 E 拔起来，按回车装到右手上，F 连砍，G 杵。点击继续');
 }
 
 let combo = 0;
@@ -370,7 +386,7 @@ function dodge() {
   if (player.busy || dodgeWait > 0) return;
   const way = runDirection();
   if (way.lengthSq() === 0) way.set(0, 0, 1).applyAxisAngle(UP, camera.rotation.y);
-  dodgeVelocity.copy(way).multiplyScalar(DODGE_SPEED);
+  dodgeVelocity.copy(way.normalize()).multiplyScalar(DODGE_SPEED);
   dodgeWait = DODGE_COOLDOWN;
   player.dodge();
 }
@@ -523,7 +539,7 @@ function pickUp() {
     removeCollider(machete.collider);
     machete.pickup = null;
     machete.owned = true;
-    notice = { text: '捡到大砍刀！按回车打开主菜单，点右手圆格装上', time: 4 };
+    notice = { text: isTouch ? '捡到大砍刀！点「菜单」，点右手圆格装上' : '捡到大砍刀！按回车打开主菜单，点右手圆格装上', time: 4 };
     return;
   }
 
@@ -534,7 +550,7 @@ function pickUp() {
     crateRespawns.push(CRATE_RESPAWN);
     dragonShells += SHELLS_PER_CRATE;
     showAmmo();
-    const use = shotgun.owned ? '拿散弹枪时按 R 换上' : '捡到散弹枪才能用';
+    const use = shotgun.owned ? (isTouch ? '拿散弹枪时点「换弹种」' : '拿散弹枪时按 R 换上') : '捡到散弹枪才能用';
     notice = { text: `捡到龙息弹 ×${SHELLS_PER_CRATE}！${use}`, time: 4 };
     return;
   }
@@ -542,10 +558,25 @@ function pickUp() {
   if (!nearPickup()) return;
   shotgun.owned = true;
   scene.remove(pickup);
-  notice = { text: '捡到散弹枪！按回车打开主菜单，点主枪格装上', time: 4 };
+  notice = { text: isTouch ? '捡到散弹枪！点「菜单」，点主枪格装上' : '捡到散弹枪！按回车打开主菜单，点主枪格装上', time: 4 };
 }
 
-const isPlaying = () => document.pointerLockElement === renderer.domElement;
+let playing = false;
+
+const isPlaying = () => (isTouch ? playing : document.pointerLockElement === renderer.domElement);
+
+// Starts or resumes the game: a tap resumes on a touch screen, elsewhere the canvas takes the pointer.
+function startPlay() {
+  showMessage('');
+  if (isTouch) playing = true;
+  else renderer.domElement.requestPointerLock();
+}
+
+// Stops play while a menu or a cutscene covers the game.
+function releasePlay() {
+  if (isTouch) playing = false;
+  else document.exitPointerLock();
+}
 
 function showMessage(text) {
   msg.textContent = text;
@@ -557,16 +588,22 @@ const scoreShown = () => msg.style.display === 'grid';
 function toggleMenu() {
   if (isMenuOpen()) {
     closeMenu();
-    showMessage('已暂停，点击继续');
-    renderer.domElement.requestPointerLock();
+    if (isTouch) {
+      playing = true;
+      showMessage('');
+    } else {
+      showMessage('已暂停，点击继续');
+      renderer.domElement.requestPointerLock();
+    }
   } else {
     openMenu(menuState);
     showMessage('');
-    document.exitPointerLock();
+    releasePlay();
   }
 }
 
 const keys = new Set();
+const touchMove = { x: 0, y: 0 };
 addEventListener('keydown', (e) => {
   if (gameOver || !cutscene.hidden) return;
   if (e.code === 'Enter') {
@@ -601,25 +638,31 @@ addEventListener('click', () => {
   if (!cutscene.hidden) return;
   if (gameOver) {
     if (scoreShown()) location.reload();
-  } else if (!isPlaying() && !isMenuOpen()) renderer.domElement.requestPointerLock();
+  } else if (!isPlaying() && !isMenuOpen()) startPlay();
+});
+// A touch screen does not always turn a tap into a click, so a touch going up on the message starts play too.
+addEventListener('pointerup', (e) => {
+  if (e.pointerType !== 'touch' || !isTouch) return;
+  if (cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen()) startPlay();
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousedown', (e) => {
-  if (!isPlaying() || e.button !== 0 || player.busy) return;
+  if (isTouch || !isPlaying() || e.button !== 0 || player.busy) return;
   aimTime = AIM_HOLD;
   if (weapon.sprays) firing = true;
   else shoot();
 });
 addEventListener('mouseup', (e) => {
-  if (e.button === 0) firing = false;
+  if (!isTouch && e.button === 0) firing = false;
 });
+
 document.addEventListener('pointerlockchange', () => {
   keys.clear();
   firing = false;
   if (!gameOver) showMessage(isPlaying() || isMenuOpen() ? '' : '已暂停，点击继续');
 });
 addEventListener('mousemove', (e) => {
-  if (!isPlaying()) return;
+  if (isTouch || !isPlaying()) return;
   camera.rotation.y -= e.movementX * MOUSE_SENSITIVITY;
   camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - e.movementY * MOUSE_SENSITIVITY, -1.2, 0.9);
 });
@@ -645,10 +688,15 @@ function place(dt, velocity) {
   player.update(dt, { velocity, aim });
 }
 
-// The unit direction WASD runs along the camera's heading, or zero.
+// The direction WASD or the joystick runs along the camera's heading, up to unit length, or zero.
 function runDirection() {
-  const way = new THREE.Vector3(keys.has('KeyD') - keys.has('KeyA'), 0, keys.has('KeyS') - keys.has('KeyW'));
-  return way.normalize().applyAxisAngle(UP, camera.rotation.y);
+  const way = new THREE.Vector3(
+    keys.has('KeyD') - keys.has('KeyA') + touchMove.x,
+    0,
+    keys.has('KeyS') - keys.has('KeyW') + touchMove.y,
+  );
+  if (way.lengthSq() > 1) way.normalize();
+  return way.applyAxisAngle(UP, camera.rotation.y);
 }
 
 function update(dt) {
@@ -686,9 +734,9 @@ function update(dt) {
   }
   notice.time -= dt;
   hint.textContent = notice.time > 0 ? notice.text
-    : nearPickup() ? '按 E 捡起散弹枪'
-    : nearCrate() ? '按 E 捡起龙息弹'
-    : nearMachete() ? '按 E 拔起大砍刀'
+    : nearPickup() ? (isTouch ? '点「拾取」捡起散弹枪' : '按 E 捡起散弹枪')
+    : nearCrate() ? (isTouch ? '点「拾取」捡起龙息弹' : '按 E 捡起龙息弹')
+    : nearMachete() ? (isTouch ? '点「拾取」拔起大砍刀' : '按 E 拔起大砍刀')
     : '';
 
   flameLight.intensity = 0;
@@ -720,9 +768,77 @@ function die(dt) {
   }
 }
 
+// The touch controls drive the same actions the keyboard and mouse do.
+const touchUI = isTouch ? createTouchUI({
+  move: (x, y) => {
+    touchMove.x = x;
+    touchMove.y = y;
+  },
+  look: (yaw, pitch) => {
+    camera.rotation.y -= yaw;
+    camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - pitch, -1.2, 0.9);
+  },
+  fire: (down) => {
+    if (down) {
+      if (!isPlaying() || player.busy) return;
+      aimTime = AIM_HOLD;
+      if (weapon.sprays) firing = true;
+      else shoot();
+    } else firing = false;
+  },
+  weapon: (slot) => {
+    if (loadout[slot]) selectWeapon(loadout[slot]);
+  },
+  dodge,
+  pick: pickUp,
+  menu: toggleMenu,
+  shell: () => {
+    if (weapon === shotgun && dragonShells > 0) {
+      dragonLoaded = !dragonLoaded;
+      showAmmo();
+    }
+  },
+  cut: () => slash('combo'),
+  stab: () => slash('stab'),
+}) : null;
+
+if (isTouch) {
+  document.body.classList.add('touch');
+  msg.textContent = '你被困在一块看不见墙的空地里，打死 BOSS 才能出去。点击开始：左下半屏拖动移动，右半屏拖动转向，右下角「开火」和「闪避」「拾取」，左侧「主枪 / 副枪 / 特殊」换枪，物品格和投掷物格直接点，右上角「菜单」。';
+  document.querySelectorAll('#slots .slot').forEach((el, i) => {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      useSlot(i);
+    });
+  });
+  document.querySelectorAll('#wide .box').forEach((el, i) => {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      throwSlot(i);
+    });
+  });
+}
+
+let touchState = '';
+
+// Shows the touch controls only while the game is played, and keeps their buttons in step with the loadout.
+function syncTouch() {
+  if (!touchUI) return;
+  const shell = weapon === shotgun && dragonShells > 0;
+  const shown = isPlaying() && !isMenuOpen() && !gameOver && cutscene.hidden;
+  const state = `${shown}|${weapon.slot}|${loadout.primary ? 1 : 0}|${machete.fused ? 1 : 0}|${shell ? 1 : 0}`;
+  if (state === touchState) return;
+  touchState = state;
+  touchUI.setShown(shown);
+  touchUI.update({ weapon: weapon.slot, primary: !!loadout.primary, shell, machete: machete.fused });
+}
+
 place(0, new THREE.Vector3());
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
+  syncTouch();
   const dt = Math.min(clock.getDelta(), 0.1);
   if (gameOver) die(dt);
   else if (isPlaying()) update(dt);

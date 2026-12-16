@@ -81,8 +81,9 @@ function render() {
         <div class="throws">${listSlots('throwables', (i) => `<kbd>${i + 4}</kbd>`).join('')}</div>
       </section>
     </div>
-    <p>回车返回游戏 · 1 主枪 · 2 副枪 · 3 特殊武器 · 方向键用物品 · 4 / 5 / 6 扔投掷物 · F 用右手的刀连砍 · G 用刀杵</p>
-    ${picker ? `<div class="picker">${renderPicker()}<button class="back" data-back>返回</button></div>` : ''}`;
+    <p>${game.touch ? '点格子选放什么，点「返回游戏」继续' : '回车返回游戏 · 1 主枪 · 2 副枪 · 3 特殊武器 · 方向键用物品 · 4 / 5 / 6 扔投掷物 · F 用右手的刀连砍 · G 用刀杵'}</p>
+    ${picker ? `<div class="picker">${renderPicker()}<button class="back" data-back>返回</button></div>` : ''}
+    ${game.touch ? '<button class="back" data-close>返回游戏</button>' : ''}`;
 }
 
 root.addEventListener('click', (e) => {
@@ -95,6 +96,10 @@ root.addEventListener('click', (e) => {
   else if ('pick' in dataset && picker.arm) game.fuse();
   else if (dataset.pick && picker.gun) game.equip(game.guns[Number(dataset.pick)]);
   else if (dataset.pick) game.assign(picker.list, picker.index, dataset.pick);
+  else if ('close' in dataset) {
+    game.close();
+    return;
+  }
 
   if ('pick' in dataset || 'back' in dataset) picker = null;
   render();
