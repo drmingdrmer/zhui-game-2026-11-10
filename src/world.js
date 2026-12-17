@@ -41,8 +41,8 @@ const mat = {
   wood: new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.7 }),
   gold: new THREE.MeshStandardMaterial({ color: 0xe6b422, roughness: 0.3, metalness: 0.2 }),
   tileEnd: new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.4 }),
-  splash: decal(texture('blood_splash.png', false)),
-  drip: decal(texture('blood_drip.png', false)),
+  splash: decal(texture('blood_splash.webp', false)),
+  drip: decal(texture('blood_drip.webp', false)),
   rock: new THREE.MeshStandardMaterial({ color: 0x6b6358, roughness: 1, flatShading: true }),
   far: new THREE.MeshLambertMaterial({ color: 0x39414c, flatShading: true, fog: false }),
 };
@@ -122,7 +122,7 @@ function roofBloodTexture() {
     canvas.getContext('2d').drawImage(img, 600, 10, 160, 220);
     t.needsUpdate = true;
   };
-  img.src = 'assets/textures/blood_splash.png';
+  img.src = 'assets/textures/blood_splash.webp';
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }

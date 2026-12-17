@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { marker } from './shapes.js';
 
-// The big machete of assets/machete.png (assets/machete-icon.png turns it diagonal for the menu), in meters. The origin is the middle of the guard; the blade runs along -Y
+// The big machete of assets/machete.png (assets/machete-icon.webp turns it diagonal for the menu), in meters. The origin is the middle of the guard; the blade runs along -Y
 // with its edges toward ±X, and the grip along +Y.
 // userData.grip is the grip, which sinks into the stump when the machete is fused onto the arm; userData.base and
 // userData.tip are points on the blade's ridge next to the guard and at the point.
@@ -42,7 +42,7 @@ const stab = { name: '杵', time: 0.55, damage: 5, reach: 2.8, arc: 0.35, keys: 
 ] };
 
 // Pressing the swing key again goes on through `combo`.
-export const MACHETE = { name: '大砍刀', icon: 'assets/machete-icon.png', ready: READY, combo: [across, chop, slant, rising, cleave], stab };
+export const MACHETE = { name: '大砍刀', icon: 'assets/machete-icon.webp', ready: READY, combo: [across, chop, slant, rising, cleave], stab };
 
 const steel = new THREE.MeshStandardMaterial({ color: 0x77787c, metalness: 0.7, roughness: 0.45 });
 const iron = new THREE.MeshStandardMaterial({ color: 0x3a3a3d, metalness: 0.6, roughness: 0.6 });
