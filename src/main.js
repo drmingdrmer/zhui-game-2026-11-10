@@ -21,6 +21,7 @@ import { createEffects } from './effects.js';
 import { createThrowables, THROWABLES } from './throwables.js';
 import { createMachete, MACHETE } from './machete.js';
 import { createTouchUI } from './touch.js';
+import { RARITY, createExtract, createLoot, createSafe, randomItem } from './loot.js';
 
 const PLAYER_SPEED = 6;
 const DODGE_SPEED = 12;
@@ -65,6 +66,10 @@ const msg = document.getElementById('msg');
 const crosshair = document.getElementById('crosshair');
 const hint = document.getElementById('hint');
 const cutscene = document.getElementById('cutscene');
+const title = document.getElementById('title');
+const safePanel = document.getElementById('safe');
+const safeCode = document.getElementById('safe-code');
+const lootHud = document.getElementById('loot');
 // Tablets have no pointer lock and no keyboard, so they get on-screen touch controls instead.
 const isTouch = navigator.maxTouchPoints > 0 && matchMedia('(any-pointer: coarse)').matches;
 
@@ -622,9 +627,155 @@ function pickUp() {
     notice = { text: '捡到血清丸！用物品格吃下，10 秒内慢慢回血', time: 4 };
     return;
   }
+
+  if (mode === 'loot') pickLoot();
 }
 
+function pickLoot() {
+  const drop = drops.find((item) => reachable(item.model));
+  if (drop) {
+    scene.remove(drop.model);
+    drops.splice(drops.indexOf(drop), 1);
+    lootValue += drop.item.value;
+    lootHud.textContent = `价值 ${lootValue}`;
+    notice = { text: `捡到${drop.item.name}，${RARITY[drop.item.rarity].name}，价值 ${drop.item.value}`, time: 3 };
+    return;
+  }
+
+  const safe = safes.find((item) => !item.open && reachable(item.model));
+  if (!safe) return;
+  asking = safe;
+  safeCode.value = '';
+  safePanel.hidden = false;
+  releasePlay();
+  safeCode.focus();
+}
+
+function openSafe() {
+  if (!asking) return;
+  if (safeCode.value !== asking.code) {
+    safePanel.querySelector('p').textContent = '密码错误，再试一次';
+    return;
+  }
+
+  asking.open = true;
+  asking.model.userData.door.rotation.y = -1.2;
+  asking.model.userData.door.position.x = -0.35;
+  for (let i = 0; i < 3; i++) dropLoot(asking.model.position.x + (i - 1) * 0.45, asking.model.position.z + 0.9);
+  safePanel.hidden = true;
+  asking = null;
+  notice = { text: '大保险打开了，走近按 E 捡里面的东西', time: 3 };
+  showMessage(isTouch ? '点击继续' : '点击继续');
+}
+
+function dropLoot(x, z) {
+  const item = randomItem();
+  const model = createLoot(item);
+  model.position.set(x, 0.35, z);
+  scene.add(model);
+  drops.push({ item, model });
+}
+
+const EXTRACT_WAIT = 10;
+const EXTRACT_RADIUS = 2.6;
+const extracts = [];
+const drops = [];
+const safes = [];
+let lootValue = 0;
+let asking = null;
+let extractLeft = 0;
+
+function startLootMode() {
+  horde.remove(boss);
+  setBossHealth(0);
+  openArena();
+  player.position.set(0, 0, -22);
+  player.revive(0);
+  camera.rotation.set(0, Math.PI, 0);
+  place(0, new THREE.Vector3());
+  lootHud.hidden = false;
+  lootHud.textContent = '价值 0';
+
+  const spots = [
+    () => openIn(-12, 12, -46, -16, 0.6),
+    () => openIn(-8, 40, -10, 40, 0.6),
+    () => openIn(45, 90, 20, 90, 0.6),
+  ];
+  for (let i = 0; i < 24; i++) {
+    const [x, z] = spots[i % spots.length]();
+    dropLoot(x, z);
+  }
+  for (let i = 0; i < 3; i++) {
+    const model = createSafe();
+    const [x, z] = spots[i]();
+    model.position.set(x, 0, z);
+    scene.add(model);
+    safes.push({ model, code: String(1000 + Math.floor(Math.random() * 9000)), open: false });
+  }
+  for (const [x, z] of [[0, 6], [78, 36]]) {
+    const model = createExtract();
+    model.position.set(x, 0, z);
+    scene.add(model);
+    extracts.push(model);
+  }
+}
+
+function updateLoot(dt) {
+  for (const drop of drops) drop.model.rotation.y += dt * 1.4;
+
+  const inside = extracts.some((point) => Math.hypot(player.position.x - point.position.x, player.position.z - point.position.z) < EXTRACT_RADIUS);
+  if (!inside) extractLeft = 0;
+  else {
+    extractLeft = extractLeft > 0 ? extractLeft - dt : EXTRACT_WAIT;
+    if (extractLeft <= 0) {
+      gameOver = true;
+      releasePlay();
+      showMessage(`撤离成功！带出价值 ${lootValue}，点击回到主界面`);
+      return;
+    }
+  }
+
+  if (notice.time > 0) return;
+  const safe = safes.find((item) => !item.open && reachable(item.model));
+  if (safe) hint.textContent = `大保险密码 ${safe.code}，${isTouch ? '点「拾取」' : '按 E'}输入`;
+  else if (inside) hint.textContent = `撤离中 ${extractLeft.toFixed(1)} 秒`;
+  else if (drops.some((item) => reachable(item.model))) hint.textContent = isTouch ? '点「拾取」捡起掉落物' : '按 E 捡起掉落物';
+}
+
+function chooseMode(next) {
+  mode = next;
+  title.hidden = true;
+  if (mode === 'loot') {
+    startLootMode();
+    msg.textContent = isTouch
+      ? '摸金模式：你在天龙城，双手正常。走近掉落物点「拾取」。大保险点「拾取」后输入密码。走进绿色光柱停 10 秒撤离。点击开始'
+      : '摸金模式：你在天龙城，双手正常。WASD 移动，E 捡掉落物，大保险旁按 E 输入密码，走进绿色光柱停 10 秒撤离。点击开始';
+  }
+  showMessage(msg.textContent);
+}
+
+title.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const next = e.target.dataset.mode;
+  if (next) chooseMode(next);
+});
+document.getElementById('safe-ok').addEventListener('click', (e) => {
+  e.stopPropagation();
+  openSafe();
+});
+document.getElementById('safe-cancel').addEventListener('click', (e) => {
+  e.stopPropagation();
+  safePanel.hidden = true;
+  asking = null;
+  showMessage('点击继续');
+});
+safeCode.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.code === 'Enter') openSafe();
+});
+
 let playing = false;
+let mode = null;
 
 const isPlaying = () => (isTouch ? playing : document.pointerLockElement === renderer.domElement);
 
@@ -643,6 +794,7 @@ function releasePlay() {
 }
 
 function showMessage(text) {
+  msg.hidden = false;
   msg.textContent = text;
   msg.style.display = text ? 'grid' : 'none';
 }
@@ -669,7 +821,7 @@ function toggleMenu() {
 const keys = new Set();
 const touchMove = { x: 0, y: 0 };
 addEventListener('keydown', (e) => {
-  if (gameOver || !cutscene.hidden) return;
+  if (!mode || gameOver || !cutscene.hidden || !safePanel.hidden) return;
   if (e.code === 'Enter') {
     e.preventDefault();
     if (!e.repeat) toggleMenu();
@@ -699,6 +851,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('click', () => {
+  if (!mode || !title.hidden || !safePanel.hidden) return;
   if (!cutscene.hidden) return;
   if (gameOver) {
     if (scoreShown()) location.reload();
@@ -707,7 +860,7 @@ addEventListener('click', () => {
 // A touch screen does not always turn a tap into a click, so a touch going up on the message starts play too.
 addEventListener('pointerup', (e) => {
   if (e.pointerType !== 'touch' || !isTouch) return;
-  if (cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen()) startPlay();
+  if (mode && title.hidden && safePanel.hidden && cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen()) startPlay();
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousedown', (e) => {
@@ -823,7 +976,8 @@ function update(dt) {
 
   const safe = inSafeZone(player.position.x, player.position.z);
   horde.update(dt, { position: player.position, safe, alive: true });
-  bossFight.update(dt, player, true);
+  if (mode !== 'loot') bossFight.update(dt, player, true);
+  if (mode === 'loot') updateLoot(dt);
 }
 
 // A killer zombie bites the body once, flashing the screen red as the bite lands.
@@ -831,7 +985,7 @@ function die(dt) {
   hint.textContent = '';
   flameLight.intensity = 0;
   horde.update(dt, { position: player.position, safe: false, alive: false });
-  bossFight.update(dt, player, false);
+  if (mode !== 'loot') bossFight.update(dt, player, false);
   player.update(dt);
 
   camera.position.lerp(death.eye, Math.min(1, dt * 2));
