@@ -29,13 +29,24 @@ export function groundHeight(x, z, feet) {
   return height;
 }
 
+const open = (x, z, clearance) => !isBlocked(x, z, clearance) && groundHeight(x, z, Infinity) === 0;
+
 // A random [x, z] on open ground between `near` and `far` from the origin, at least `clearance` from any box.
 export function openSpot(near, far, clearance) {
   for (;;) {
     const angle = Math.random() * Math.PI * 2;
     const distance = near + Math.random() * (far - near);
     const [x, z] = [Math.cos(angle) * distance, Math.sin(angle) * distance];
-    if (!isBlocked(x, z, clearance) && groundHeight(x, z, Infinity) === 0) return [x, z];
+    if (open(x, z, clearance)) return [x, z];
+  }
+}
+
+// A random [x, z] on open ground inside the box, at least `clearance` from any box.
+export function openIn(minX, maxX, minZ, maxZ, clearance) {
+  for (;;) {
+    const x = minX + Math.random() * (maxX - minX);
+    const z = minZ + Math.random() * (maxZ - minZ);
+    if (open(x, z, clearance)) return [x, z];
   }
 }
 

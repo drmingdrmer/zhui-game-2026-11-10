@@ -7,12 +7,13 @@ import { createDragonCrate } from './dragon.js';
 import { createFires } from './fire.js';
 import { createPlayer } from './player.js';
 import { createSerum } from './serum.js';
+import { createPill } from './pill.js';
 import { flame, play, unlock } from './sound.js';
 import { renderIcon } from './icon.js';
 import { flash, flashSlot, setAmmo, setBossHealth, setHealth, setSlot, setThrowSlot, slotOfKey } from './hud.js';
 import { closeMenu, isMenuOpen, openMenu, THROW_KEYS } from './menu.js';
 import { ARENA, createWorld, fenceArena, inSafeZone } from './world.js';
-import { addCollider, groundHeight, isBlocked, moveBy, openSpot, removeCollider } from './collision.js';
+import { addCollider, groundHeight, isBlocked, moveBy, openIn, openSpot, removeCollider } from './collision.js';
 import { createHoles } from './holes.js';
 import { createHorde } from './horde.js';
 import { createBossFight } from './bossfight.js';
@@ -44,6 +45,10 @@ const CRATES = 8;
 const CRATE_RANGE = [8, 50];
 const CRATE_RESPAWN = 30;
 const SHELLS_PER_CRATE = 6;
+const PILLS_ARENA = 6;
+const PILLS_WORLD = 12;
+const PILL_RESPAWN = 8;
+const PILL_HEAL = 10;
 const WALL_GAP = 0.15;
 const DEATH_PAUSE = 1;
 const BLOWN_UP_PAUSE = 2;
@@ -165,7 +170,12 @@ selectWeapon(pistol);
 
 const serumModel = createSerum().group;
 serumModel.rotation.z = -0.45;
-const items = { serum: { name: '血清', icon: renderIcon(serumModel, [128, 128]), count: START_SERUMS } };
+const pillModel = createPill();
+pillModel.rotation.z = 0.6;
+const items = {
+  serum: { name: '血清', icon: renderIcon(serumModel, [128, 128]), count: START_SERUMS },
+  pill: { name: '血清丸', icon: renderIcon(pillModel, [128, 128]), count: 0 },
+};
 const throwables = Object.fromEntries(Object.entries(THROWABLES).map(([id, t]) => {
   const model = t.create();
   model.rotation.z = -0.3;
@@ -232,6 +242,8 @@ function follow() {
 }
 
 let health = MAX_HEALTH;
+let healLeft = 0;
+let healRate = 0;
 let lives = START_LIVES;
 let gameOver = false;
 let death = null;
@@ -241,6 +253,7 @@ let death = null;
 function endGame({ from, target, killer = null, scoreAt, cause }) {
   gameOver = true;
   firing = false;
+  healLeft = 0;
   releasePlay();
 
   const toward = from.clone().sub(player.position).setY(0).normalize();
@@ -267,7 +280,7 @@ function takeHit(zombie) {
   if (gameOver || player.dodging) return;
   flash('#f005');
   health--;
-  if (health === 0) {
+  if (health <= 0) {
     lives--;
     if (lives > 0) health = MAX_HEALTH;
   }
@@ -319,6 +332,7 @@ function revive() {
   gameOver = false;
   death = null;
   health = MAX_HEALTH;
+  healLeft = 0;
   lives = START_LIVES;
   setHealth(1, lives);
   horde.remove(boss);
@@ -394,16 +408,28 @@ function dodge() {
 
 function useSlot(index) {
   flashSlot(index);
-  const serum = items.serum;
-  if (slots.items[index] !== 'serum' || serum.count === 0 || player.busy) return;
+  const id = slots.items[index];
+  const item = id && items[id];
+  if (!item || item.count === 0 || player.busy) return;
 
-  serum.count--;
+  if (id === 'serum') {
+    item.count--;
+    showSlots();
+    player.inject(() => {
+      healLeft = 0;
+      health = MAX_HEALTH;
+      setHealth(1, lives);
+      flash('#4f43');
+    });
+    return;
+  }
+
+  if (id !== 'pill' || health >= MAX_HEALTH) return;
+  item.count--;
   showSlots();
-  player.inject(() => {
-    health = MAX_HEALTH;
-    setHealth(1, lives);
-    flash('#4f43');
-  });
+  healRate = (MAX_HEALTH - health) / PILL_HEAL;
+  healLeft = PILL_HEAL;
+  flash('#4f43');
 }
 
 function throwSlot(index) {
@@ -519,6 +545,23 @@ function dropCrate() {
 }
 for (let i = 0; i < CRATES; i++) dropCrate();
 
+// Serum pills lie in the arena and on the ground outside it. A taken pill returns elsewhere in 8 seconds.
+const pills = [];
+const pillRespawns = [];
+
+function dropPill(region) {
+  const model = createPill();
+  const [x, z] = region === 'arena'
+    ? openIn(ARENA.minX + 2, ARENA.maxX - 2, ARENA.minZ + 2, ARENA.maxZ - 2, 0.5)
+    : openIn(-20, 50, -55, 50, 0.5);
+  model.position.set(x, 0.45, z);
+  model.scale.setScalar(1.6);
+  scene.add(model);
+  pills.push({ model, region });
+}
+for (let i = 0; i < PILLS_ARENA; i++) dropPill('arena');
+for (let i = 0; i < PILLS_WORLD; i++) dropPill('world');
+
 function dropMachete() {
   const { x, z } = MACHETE_AT;
   machete.pickup = createMachete();
@@ -532,6 +575,7 @@ const reachable = (object) => Math.hypot(player.position.x - object.position.x, 
 const nearPickup = () => !shotgun.owned && reachable(pickup);
 const nearCrate = () => crates.find(reachable);
 const nearMachete = () => machete.pickup && reachable(machete.pickup);
+const nearPill = () => pills.find((pill) => reachable(pill.model));
 
 let notice = { text: '', time: 0 };
 
@@ -557,10 +601,27 @@ function pickUp() {
     return;
   }
 
-  if (!nearPickup()) return;
-  shotgun.owned = true;
-  scene.remove(pickup);
-  notice = { text: isTouch ? '捡到散弹枪！点「菜单」，点主枪格装上' : '捡到散弹枪！按回车打开主菜单，点主枪格装上', time: 4 };
+  if (nearPickup()) {
+    shotgun.owned = true;
+    scene.remove(pickup);
+    notice = { text: isTouch ? '捡到散弹枪！点「菜单」，点主枪格装上' : '捡到散弹枪！按回车打开主菜单，点主枪格装上', time: 4 };
+    return;
+  }
+
+  const pill = nearPill();
+  if (pill) {
+    scene.remove(pill.model);
+    pills.splice(pills.indexOf(pill), 1);
+    pillRespawns.push({ region: pill.region, time: PILL_RESPAWN });
+    items.pill.count++;
+    if (!slots.items.includes('pill')) {
+      const empty = slots.items.indexOf(null);
+      if (empty >= 0) slots.items[empty] = 'pill';
+    }
+    showSlots();
+    notice = { text: '捡到血清丸！用物品格吃下，10 秒内慢慢回血', time: 4 };
+    return;
+  }
 }
 
 let playing = false;
@@ -729,17 +790,30 @@ function update(dt) {
 
   pickup.rotation.y += dt * 1.5;
   pickup.position.y = 0.8 + Math.sin(survived * 2) * 0.1;
+  for (const pill of pills) {
+    pill.model.rotation.y += dt * 1.8;
+    pill.model.position.y = 0.45 + Math.sin(survived * 2.4 + pill.model.position.x) * 0.08;
+  }
+  if (healLeft > 0) {
+    const step = Math.min(dt, healLeft);
+    health = Math.min(MAX_HEALTH, health + healRate * step);
+    healLeft -= step;
+    setHealth(health / MAX_HEALTH, lives);
+  }
   if (player.armless && !machete.fused) ooze(dt);
   for (let i = 0; i < crateRespawns.length; i++) crateRespawns[i] -= dt;
   while (crateRespawns[0] <= 0) {
     crateRespawns.shift();
     dropCrate();
   }
+  for (const wait of pillRespawns) wait.time -= dt;
+  while (pillRespawns[0]?.time <= 0) dropPill(pillRespawns.shift().region);
   notice.time -= dt;
   hint.textContent = notice.time > 0 ? notice.text
     : nearPickup() ? (isTouch ? '点「拾取」捡起散弹枪' : '按 E 捡起散弹枪')
     : nearCrate() ? (isTouch ? '点「拾取」捡起龙息弹' : '按 E 捡起龙息弹')
     : nearMachete() ? (isTouch ? '点「拾取」拔起大砍刀' : '按 E 拔起大砍刀')
+    : nearPill() ? (isTouch ? '点「拾取」捡起血清丸' : '按 E 捡起血清丸')
     : '';
 
   flameLight.intensity = 0;
