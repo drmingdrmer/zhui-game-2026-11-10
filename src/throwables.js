@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { groundHeight, isBlocked } from './collision.js';
+import { play } from './sound.js';
 
 // Thrown items fly under gravity and bounce off the ground and walls.
 // A grenade explodes after its fuse and deals BLAST_DAMAGE to every zombie within BLAST_RADIUS; a gas canister pours out
@@ -114,6 +115,7 @@ export function createThrowables(scene, effects, horde, hurt, blowUp) {
     }
     light.position.copy(position).setY(1.5);
     light.intensity = 60 * scale;
+    play('blast');
     for (const z of zombiesNear(position, radius)) hurt(z, damage);
   }
 

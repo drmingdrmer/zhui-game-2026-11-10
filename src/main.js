@@ -7,6 +7,7 @@ import { createDragonCrate } from './dragon.js';
 import { createFires } from './fire.js';
 import { createPlayer } from './player.js';
 import { createSerum } from './serum.js';
+import { flame, play, unlock } from './sound.js';
 import { renderIcon } from './icon.js';
 import { flash, flashSlot, setAmmo, setBossHealth, setHealth, setSlot, setThrowSlot, slotOfKey } from './hud.js';
 import { closeMenu, isMenuOpen, openMenu, THROW_KEYS } from './menu.js';
@@ -453,6 +454,7 @@ function burn(hit, zombie) {
 function shoot() {
   if (weapon.pump && !weapon.pump.ready) return;
   weapon.pump?.fire();
+  play(weapon === shotgun ? 'shotgun' : 'pistol');
   recoil = 1;
   raycaster.near = camera.position.distanceTo(pivot());
   const dragon = weapon === shotgun && dragonLoaded;
@@ -567,6 +569,7 @@ const isPlaying = () => (isTouch ? playing : document.pointerLockElement === ren
 
 // Starts or resumes the game: a tap resumes on a touch screen, elsewhere the canvas takes the pointer.
 function startPlay() {
+  unlock();
   showMessage('');
   if (isTouch) playing = true;
   else renderer.domElement.requestPointerLock();
@@ -740,7 +743,9 @@ function update(dt) {
     : '';
 
   flameLight.intensity = 0;
-  if (firing && weapon.sprays && !player.busy) spray(dt);
+  const spraying = firing && weapon.sprays && !player.busy;
+  flame(spraying);
+  if (spraying) spray(dt);
 
   const safe = inSafeZone(player.position.x, player.position.z);
   horde.update(dt, { position: player.position, safe, alive: true });
@@ -848,6 +853,7 @@ renderer.setAnimationLoop(() => {
     fires.update(dt);
   }
 
+  if (!isPlaying() || gameOver) flame(false);
   recoil = Math.max(0, recoil - dt * 5);
   weapon.model.rotation.x = recoil * weapon.kick;
   renderer.render(scene, camera);
