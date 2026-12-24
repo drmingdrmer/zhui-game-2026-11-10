@@ -3,8 +3,9 @@ import { marker } from './shapes.js';
 
 // The big machete of assets/machete.png (assets/machete-icon.webp turns it diagonal for the menu), in meters. The origin is the middle of the guard; the blade runs along -Y
 // with its edges toward ±X, and the grip along +Y.
-// userData.grip is the grip, which sinks into the stump when the machete is fused onto the arm; userData.base and
-// userData.tip are points on the blade's ridge next to the guard and at the point.
+// userData.grip is the grip, which sinks into the stump when the machete is fused onto the arm; userData.guard is
+// the round guard, hidden on that fused blade. userData.base and userData.tip are points on the blade's ridge
+// next to the guard and at the point.
 
 // Fused onto the right arm's stump, the machete is held in a pose [twist, ...upper arm, ...blade]: the chest's turn
 // to the left, and the directions of the right upper arm and of the blade in the chest's frame, where +X is the
@@ -71,7 +72,8 @@ export function createMachete() {
     machete.add(ridge);
   }
 
-  cylinder(machete, iron, 0.13, 0.025, 0).scale.z = 0.6;
+  const guard = cylinder(machete, iron, 0.13, 0.025, 0);
+  guard.scale.z = 0.6;
 
   const grip = new THREE.Group();
   cylinder(grip, leather, 0.018, 0.16, 0.0925);
@@ -83,7 +85,7 @@ export function createMachete() {
   }
   cylinder(grip, iron, 0.024, 0.02, 0.18);
   machete.add(grip);
-  machete.userData = { grip, base: marker(machete, [0, -0.1, 0]), tip: marker(machete, [0, -0.72, 0]) };
+  machete.userData = { grip, guard, base: marker(machete, [0, -0.1, 0]), tip: marker(machete, [0, -0.72, 0]) };
 
   machete.traverse((o) => (o.castShadow = true));
   return machete;

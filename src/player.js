@@ -332,13 +332,13 @@ export function createPlayer(scene) {
       carry(gun, holdAt);
     },
 
-    // Fuses `model` onto the stump, held in the pose `pose` (machete.js) between moves: its grip, along +Y from the
-    // origin, sinks into the flesh.
+    // Fuses `model` onto the stump, held in the pose `pose` (machete.js) between moves: the round guard comes off
+    // and the grip, along +Y from the origin, sinks into the flesh.
     wield(model, pose) {
       blade = model;
       ready = pose;
-      blade.userData.grip.visible = false;
-      blade.position.y = -0.05;
+      blade.userData.guard.visible = false;
+      blade.position.y = -0.15;
       blade.rotation.y = BLADE_ROLL;
       mount.clear();
       mount.add(lump, blade);
