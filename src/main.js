@@ -24,6 +24,7 @@ import { createMachete, MACHETE } from './machete.js';
 import { createTouchUI } from './touch.js';
 import { RARITY, createExtract, createLoot, createSafe, randomItem } from './loot.js';
 import { createArmor, createFolk, createHelmet, whiteGear } from './folk.js';
+import { createKnife } from './knife.js';
 
 const PLAYER_SPEED = 6;
 const DODGE_SPEED = 12;
@@ -37,6 +38,9 @@ const AIM_HOLD = 1.5;
 const BITE_BACK = 0.35;
 const MAX_HEALTH = 4;
 const LOOT_HEALTH = 20;
+const KNIFE_TIME = 0.28;
+const KNIFE_REACH = 2.2;
+const KNIFE_ARC = 0.75;
 const START_LIVES = 1;
 const START_SERUMS = 1;
 const START_THROWABLES = 3;
@@ -169,6 +173,8 @@ const p90 = {
 const weapons = [shotgun, pistol, flamer, p90];
 const loadout = { primary: null, secondary: pistol, special: flamer };
 for (const w of weapons) player.holder.add(w.model);
+const knife = { model: createKnife(), out: false, swing: 0 };
+knife.model.visible = false;
 
 const flameLight = new THREE.PointLight(0xff8030, 0, 9);
 scene.add(flameLight);
@@ -192,12 +198,41 @@ function holdView() {
   weapon.model.rotation.set(0, 0, 0);
 }
 
+function holdKnife() {
+  camera.add(knife.model);
+  knife.model.position.set(0.22, -0.18, -0.32);
+  knife.model.rotation.set(0.15, 0.35, -0.7);
+  knife.model.visible = true;
+}
+
 function selectWeapon(next) {
   weapon = next;
+  knife.out = false;
+  knife.model.visible = false;
   for (const w of weapons) w.model.visible = w === weapon;
   if (mode === 'loot' && lootStarted) holdView();
   else player.carry(weapon.model, weapon.hold);
   showAmmo();
+}
+
+function drawKnife() {
+  if (mode !== 'loot' || !lootStarted) return;
+  knife.out = true;
+  for (const w of weapons) w.model.visible = false;
+  holdKnife();
+  setAmmo('');
+}
+
+function slashKnife() {
+  if (!knife.out || knife.swing > 0) return;
+  knife.swing = KNIFE_TIME;
+  const forward = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+  const hit = folk.people.filter((person) => {
+    const to = person.group.position.clone().sub(player.position).setY(0);
+    return to.length() < KNIFE_REACH && to.normalize().angleTo(forward) < KNIFE_ARC;
+  });
+  for (const person of hit) hurtFolk(person);
+  if (hit.length > 0) markHit();
 }
 selectWeapon(pistol);
 
@@ -866,6 +901,7 @@ function startLootMode() {
   player.group.visible = false;
   camera.rotation.set(0, Math.PI, 0);
   for (const w of weapons) camera.add(w.model);
+  camera.add(knife.model);
   holdLootGun();
   folk.spawnAll();
   place(0, new THREE.Vector3());
@@ -924,8 +960,8 @@ function enterLoot() {
   lobby.hidden = true;
   startLootMode();
   msg.textContent = isTouch
-    ? '摸金模式：你在天龙城。走近掉落物点「拾取」。开火键开枪。打死的人会留下盒子，点「拾取」拿头盔和盔甲。走进绿色光柱停 10 秒撤离。点击开始'
-    : '摸金模式：你在天龙城。WASD 移动，E 捡掉落物，左键开枪，点击盒子拿头盔和盔甲，回车打开仓库。走进绿色光柱停 10 秒撤离。点击开始';
+    ? '摸金模式：你在天龙城。走近掉落物点「拾取」。开火键开枪或砍。打死的人会留下盒子，点「拾取」拿头盔和盔甲。走进绿色光柱停 10 秒撤离。点击开始'
+    : '摸金模式：你在天龙城。WASD 移动，E 捡掉落物，V 拿刀，左键开枪或砍，点击盒子拿头盔和盔甲，回车打开仓库。走进绿色光柱停 10 秒撤离。点击开始';
   showMessage(msg.textContent);
 }
 
@@ -1082,6 +1118,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit1' && (mode === 'loot' ? p90.owned && gear.gun : loadout.primary)) selectWeapon(mode === 'loot' ? p90 : loadout.primary);
   if (e.code === 'Digit2' && loadout.secondary) selectWeapon(loadout.secondary);
   if (e.code === 'Digit3' && loadout.special) selectWeapon(loadout.special);
+  if (e.code === 'KeyV' && !e.repeat) drawKnife();
   if (e.code === 'KeyE') pickUp();
   if (e.code === 'KeyM' && !e.repeat) dodge();
   if (e.code === 'KeyF' && !e.repeat) slash('combo');
@@ -1112,7 +1149,8 @@ addEventListener('mousedown', (e) => {
     if (box && reachable(box.group)) return showCrate(box);
   }
   aimTime = AIM_HOLD;
-  if (weapon.sprays) firing = true;
+  if (knife.out) slashKnife();
+  else if (weapon.sprays) firing = true;
   else shoot();
 });
 addEventListener('mouseup', (e) => {
@@ -1268,7 +1306,8 @@ const touchUI = isTouch ? createTouchUI({
     if (down) {
       if (!isPlaying() || player.busy) return;
       aimTime = AIM_HOLD;
-      if (weapon.sprays) firing = true;
+      if (knife.out) slashKnife();
+      else if (weapon.sprays) firing = true;
       else shoot();
     } else firing = false;
   },
@@ -1337,5 +1376,9 @@ renderer.setAnimationLoop(() => {
   if (!isPlaying() || gameOver) flame(false);
   recoil = Math.max(0, recoil - dt * 5);
   weapon.model.rotation.x = recoil * weapon.kick;
+  if (knife.swing > 0) {
+    knife.swing = Math.max(0, knife.swing - dt);
+    knife.model.rotation.x = 0.15 - Math.sin((1 - knife.swing / KNIFE_TIME) * Math.PI) * 0.9;
+  }
   renderer.render(scene, camera);
 });
