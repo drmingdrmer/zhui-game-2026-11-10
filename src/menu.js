@@ -3,24 +3,28 @@ import { dpad, SLOT_KEYS } from './hud.js';
 // The full-screen main menu. Left: the primary and secondary gun slots over the four item slots.
 // Right: the round special-weapon and right-hand slots over the throwable slots. Clicking a slot opens a picker
 // listing what can go into it; guns not picked up yet are shown disabled, the machete not at all.
+// Loot mode opens the warehouse: wear slots on the left, a grid of bought and looted gear, and a sort button.
+// Drag a grid item onto a wear slot of the same kind.
 //
-// `game` is { loadout, guns, items, throwables, slots, machete, equip(gun), assign(list, index, id), fuse() }:
-// loadout maps a gun slot to a gun { name, icon, slot, owned }; items and throwables map an id to { name, icon, count };
-// slots.items and slots.throwables hold the id in each slot; machete is { name, icon, owned, fused }, fused once it
-// is on the right arm.
+// `game` is { loadout, guns, items, throwables, slots, machete, loot, gear, stash,
+// wearFromStash(kind, index), moveStash(from, to), sortStash(), unequip(kind),
+// equip(gun), assign(list, index, id), fuse() }.
 
 const GUN_SLOTS = { primary: '主枪', secondary: '副枪', special: '特殊武器' };
+const WEAR = { helmet: '头', armor: '甲', gun: '枪' };
 export const THROW_KEYS = ['Digit4', 'Digit5', 'Digit6'];
 
 const root = document.getElementById('menu');
 let game = null;
 let picker = null;
+let dragFrom = null;
 
 export const isMenuOpen = () => !root.hidden;
 
 export function openMenu(state) {
   game = state;
   picker = null;
+  dragFrom = null;
   root.hidden = false;
   render();
 }
@@ -42,12 +46,23 @@ function armSlot() {
   return slotButton('data-arm', `右手：${machete.fused ? machete.name : '空'}`, machete.fused && machete);
 }
 
+function wearSlot(kind) {
+  const thing = game.gear[kind];
+  const dura = kind === 'gun' ? '' : `<div class="dura">耐久 ${thing ? thing.durability : '—'}</div>`;
+  return `<div class="wear-slot" data-wear="${kind}">${slotButton(`data-wear="${kind}"`, `${WEAR[kind]}：${thing ? thing.name : '空'}`, thing)}${dura}</div>`;
+}
+
 function listSlots(list, keyIcon) {
   return game.slots[list].map((id, i) => {
     const thing = id && game[list][id];
     const label = thing ? `${thing.name} ×${thing.count}` : '空';
     return `<div class="cell">${slotButton(`data-list="${list}" data-index="${i}"`, label, thing)}${keyIcon(i)}</div>`;
   });
+}
+
+function stashCell(item, i) {
+  const label = item ? item.name : '';
+  return `<button class="cell" draggable="${item ? 'true' : 'false'}" data-stash="${i}">${item ? `<img src="${item.icon}">` : ''}<span>${label}</span></button>`;
 }
 
 function renderPicker() {
@@ -68,7 +83,22 @@ function renderPicker() {
   return `<h3>${picker.list === 'items' ? '选物品' : '选投掷物'}</h3><div class="options">${options.join('')}</div>`;
 }
 
+function renderLoot() {
+  root.innerHTML = `
+    <h2>仓库</h2>
+    <div class="stash-layout">
+      <div class="wear">${wearSlot('helmet')}${wearSlot('armor')}${wearSlot('gun')}</div>
+      <div>
+        <button class="sort" data-sort>整理</button>
+        <div class="stash">${game.stash.map(stashCell).join('')}</div>
+      </div>
+    </div>
+    <p>把格子里的头盔、盔甲或枪拖到左边穿上 · 回车返回</p>
+    ${game.touch ? '<button class="back" data-close>返回游戏</button>' : ''}`;
+}
+
 function render() {
+  if (game.loot) return renderLoot();
   root.innerHTML = `
     <h2>主菜单</h2>
     <div class="columns">
@@ -87,10 +117,13 @@ function render() {
 }
 
 root.addEventListener('click', (e) => {
-  const { dataset } = e.target.closest('button') ?? {};
-  if (!dataset) return;
+  const button = e.target.closest('button');
+  const dataset = button?.dataset ?? {};
+  if (!button) return;
 
-  if (dataset.gun) picker = { gun: dataset.gun };
+  if ('sort' in dataset) game.sortStash();
+  else if (dataset.wear && game.loot) game.unequip(dataset.wear);
+  else if (dataset.gun) picker = { gun: dataset.gun };
   else if ('arm' in dataset) picker = { arm: true };
   else if (dataset.list) picker = { list: dataset.list, index: Number(dataset.index) };
   else if ('pick' in dataset && picker.arm) game.fuse();
@@ -101,6 +134,28 @@ root.addEventListener('click', (e) => {
     return;
   }
 
-  if ('pick' in dataset || 'back' in dataset) picker = null;
+  if ('pick' in dataset || 'back' in dataset || 'sort' in dataset || (dataset.wear && game.loot)) picker = null;
+  render();
+});
+
+root.addEventListener('dragstart', (e) => {
+  const cell = e.target.closest('[data-stash]');
+  if (!cell || !game.stash[Number(cell.dataset.stash)]) return;
+  dragFrom = Number(cell.dataset.stash);
+  e.dataTransfer.setData('text/plain', String(dragFrom));
+});
+
+root.addEventListener('dragover', (e) => {
+  if (e.target.closest('[data-wear], [data-stash]')) e.preventDefault();
+});
+
+root.addEventListener('drop', (e) => {
+  e.preventDefault();
+  if (dragFrom == null) return;
+  const wear = e.target.closest('[data-wear]')?.dataset.wear;
+  const dest = e.target.closest('[data-stash]')?.dataset.stash;
+  if (wear) game.wearFromStash(wear, dragFrom);
+  else if (dest != null) game.moveStash(dragFrom, Number(dest));
+  dragFrom = null;
   render();
 });

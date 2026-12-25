@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createPistol } from './pistol.js';
+import { createP90 } from './p90.js';
 import { createShotgun } from './shotgun.js';
 import { createPumpShotgun } from './pump.js';
 import { createFlamer } from './flamer.js';
@@ -22,6 +23,7 @@ import { createThrowables, THROWABLES } from './throwables.js';
 import { createMachete, MACHETE } from './machete.js';
 import { createTouchUI } from './touch.js';
 import { RARITY, createExtract, createLoot, createSafe, randomItem } from './loot.js';
+import { createArmor, createFolk, createHelmet, whiteGear } from './folk.js';
 
 const PLAYER_SPEED = 6;
 const DODGE_SPEED = 12;
@@ -34,6 +36,7 @@ const AIM_DISTANCE = 40;
 const AIM_HOLD = 1.5;
 const BITE_BACK = 0.35;
 const MAX_HEALTH = 4;
+const LOOT_HEALTH = 20;
 const START_LIVES = 1;
 const START_SERUMS = 1;
 const START_THROWABLES = 3;
@@ -70,6 +73,11 @@ const title = document.getElementById('title');
 const safePanel = document.getElementById('safe');
 const safeCode = document.getElementById('safe-code');
 const lootHud = document.getElementById('loot');
+const lobby = document.getElementById('lobby');
+const shopPanel = document.getElementById('shop');
+const shopGoods = shopPanel.querySelector('.goods');
+const cratePanel = document.getElementById('crate');
+const cratePack = cratePanel.querySelector('.pack');
 // Tablets have no pointer lock and no keyboard, so they get on-screen touch controls instead.
 const isTouch = navigator.maxTouchPoints > 0 && matchMedia('(any-pointer: coarse)').matches;
 
@@ -101,7 +109,10 @@ const player = createPlayer(scene);
 player.position.set((ARENA.minX + ARENA.maxX) / 2, 0, ARENA.maxZ - 5);
 
 let kills = 0;
+let mode = null;
+let lootStarted = false;
 const horde = createHorde(scene, (zombie) => takeHit(zombie));
+const folk = createFolk(scene, world, (from) => takeShot(from));
 const boss = horde.zombies.find((z) => z.boss);
 const bossHp = boss.hp;
 const openArena = fenceArena();
@@ -120,6 +131,12 @@ function hurtZombie(zombie, damage) {
   firing = false;
   releasePlay();
   playCutscene('assets/boss-death.mp4', () => showMessage('BOSS 死了，空气墙消失了！点击继续'));
+}
+
+function hurtFolk(person) {
+  const result = folk.hurt(person);
+  if (result === 'break') notice = { text: '碎甲', time: 2 };
+  if (result === true) kills++;
 }
 const thrower = createThrowables(scene, effects, horde, hurtZombie, blowUp);
 const fires = createFires(scene, horde, hurtZombie);
@@ -145,7 +162,11 @@ const flamer = {
   name: '喷火枪', slot: 'special', owned: true, model: createFlamer(), icon: renderIcon(sideView(createFlamer()), [256, 128]),
   sprays: true, kick: 0, hold: [-0.08, 0.14, 0.2],
 };
-const weapons = [shotgun, pistol, flamer];
+const p90 = {
+  name: 'P90', slot: 'primary', owned: false, model: createP90(), icon: renderIcon(sideView(createP90()), [256, 128]),
+  damage: 1, pellets: 1, spread: 0.01, hole: 0.1, kick: 0.12, hold: [-0.08, 0.2, 0.28],
+};
+const weapons = [shotgun, pistol, flamer, p90];
 const loadout = { primary: null, secondary: pistol, special: flamer };
 for (const w of weapons) player.holder.add(w.model);
 
@@ -165,10 +186,17 @@ function showAmmo() {
   setAmmo(weapon !== shotgun ? '' : dragonShells > 0 ? `${loaded}（R 换${other}）` : loaded);
 }
 
+function holdView() {
+  camera.add(weapon.model);
+  weapon.model.position.set(0.18, -0.16, -0.36);
+  weapon.model.rotation.set(0, 0, 0);
+}
+
 function selectWeapon(next) {
   weapon = next;
   for (const w of weapons) w.model.visible = w === weapon;
-  player.carry(weapon.model, weapon.hold);
+  if (mode === 'loot' && lootStarted) holdView();
+  else player.carry(weapon.model, weapon.hold);
   showAmmo();
 }
 selectWeapon(pistol);
@@ -198,13 +226,42 @@ function showSlots() {
 }
 showSlots();
 
+const helmetIcon = renderIcon(createHelmet(), [128, 128]);
+const armorIcon = renderIcon(createArmor(), [128, 128]);
+const gear = { helmet: null, armor: null, gun: null };
+const STASH = 48;
+const stash = Array(STASH).fill(null);
+let openBox = null;
+
+function keep(item) {
+  if (item.kind === 'helmet') item.icon = helmetIcon;
+  else if (item.kind === 'armor') item.icon = armorIcon;
+  else item.icon = p90.icon;
+  return item;
+}
+
+function putStash(item) {
+  const index = stash.indexOf(null);
+  if (index < 0) return false;
+  stash[index] = keep(item);
+  return true;
+}
+
+function holdLootGun() {
+  if (mode !== 'loot' || !lootStarted) return;
+  selectWeapon(gear.gun ? p90 : pistol);
+}
+
 const menuState = {
   loadout, guns: weapons, items, throwables, slots, machete,
   touch: isTouch,
+  get loot() { return mode === 'loot'; },
+  gear, stash,
 
   close() {
     closeMenu();
-    if (isTouch) {
+    if (!lootStarted) lobby.hidden = false;
+    else if (isTouch) {
       showMessage('');
       playing = true;
     }
@@ -226,6 +283,34 @@ const menuState = {
     slots[list][index] = id;
     showSlots();
   },
+
+  wearFromStash(kind, index) {
+    const item = stash[index];
+    if (!item || item.kind !== kind) return;
+    stash[index] = gear[kind];
+    gear[kind] = item;
+    if (kind === 'gun') holdLootGun();
+  },
+
+  moveStash(from, to) {
+    if (from === to) return;
+    [stash[from], stash[to]] = [stash[to], stash[from]];
+  },
+
+  sortStash() {
+    const items = stash.filter(Boolean);
+    const order = { helmet: 0, armor: 1, gun: 2 };
+    items.sort((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name));
+    stash.fill(null);
+    items.forEach((item, i) => { stash[i] = item; });
+  },
+
+  unequip(kind) {
+    if (!gear[kind]) return;
+    if (!putStash(gear[kind])) return;
+    gear[kind] = null;
+    if (kind === 'gun') holdLootGun();
+  },
 };
 
 const pivot = () => player.position.clone().setY(player.position.y + CAMERA_PIVOT);
@@ -242,11 +327,16 @@ function unblock(from, eye) {
 }
 
 function follow() {
+  if (mode === 'loot' && lootStarted) {
+    camera.position.set(player.position.x, player.position.y + 1.62, player.position.z);
+    return;
+  }
   const offset = CAMERA_OFFSET.clone().applyEuler(camera.rotation);
   camera.position.copy(unblock(pivot(), pivot().add(offset)));
 }
 
 let health = MAX_HEALTH;
+let healthMax = MAX_HEALTH;
 let healLeft = 0;
 let healRate = 0;
 let lives = START_LIVES;
@@ -299,6 +389,29 @@ function takeHit(zombie) {
   const scoreAt = zombie.clips.feed.duration + DEATH_PAUSE;
   endGame({ from: zombie.group.position, target, killer: zombie, scoreAt, cause: '你被丧尸咬死了' });
   horde.feed(zombie, bite);
+}
+
+function wearHit() {
+  const piece = gear.helmet?.durability > 0 ? gear.helmet : gear.armor?.durability > 0 ? gear.armor : null;
+  if (!piece) return false;
+  piece.durability -= 10;
+  if (piece.durability <= 0) gear[piece.kind] = null;
+  return true;
+}
+
+function takeShot(from) {
+  if (gameOver || player.dodging) return;
+  flash('#f005');
+  if (wearHit()) return;
+  health--;
+  if (health <= 0) {
+    lives--;
+    if (lives > 0) health = healthMax;
+  }
+  setHealth(health / healthMax, lives);
+  if (lives > 0) return;
+  player.group.visible = true;
+  endGame({ from, target: player.position.clone().setY(player.position.y + 0.4), scoreAt: DEATH_PAUSE, cause: '你被打死了' });
 }
 
 // Plays the video `src` over the game, which waits behind it, then calls `done()`.
@@ -422,17 +535,17 @@ function useSlot(index) {
     showSlots();
     player.inject(() => {
       healLeft = 0;
-      health = MAX_HEALTH;
+      health = healthMax;
       setHealth(1, lives);
       flash('#4f43');
     });
     return;
   }
 
-  if (id !== 'pill' || health >= MAX_HEALTH) return;
+  if (id !== 'pill' || health >= healthMax) return;
   item.count--;
   showSlots();
-  healRate = (MAX_HEALTH - health) / PILL_HEAL;
+  healRate = (healthMax - health) / PILL_HEAL;
   healLeft = PILL_HEAL;
   flash('#4f43');
 }
@@ -461,7 +574,8 @@ function pelletDirection(i) {
 
 function firstHit(direction) {
   raycaster.set(camera.position, direction);
-  const targets = [world, ...horde.zombies.map((z) => z.group)];
+  raycaster.far = Infinity;
+  const targets = [world, ...horde.zombies.map((z) => z.group), ...folk.people.map((p) => p.group)];
   return raycaster.intersectObjects(targets).find((h) => !h.object.material.transparent);
 }
 
@@ -487,23 +601,27 @@ function shoot() {
   weapon.pump?.fire();
   play(weapon === shotgun ? 'shotgun' : 'pistol');
   recoil = 1;
-  raycaster.near = camera.position.distanceTo(pivot());
+  raycaster.near = mode === 'loot' ? 0.12 : camera.position.distanceTo(pivot());
   const dragon = weapon === shotgun && dragonLoaded;
   if (dragon) fireDragonShell();
 
   const hit = new Set();
+  const folkHit = new Set();
   for (let i = 0; i < weapon.pellets; i++) {
     const direction = pelletDirection(i);
     const first = firstHit(direction);
     if (!first) continue;
 
     const zombie = horde.zombieOf(first.object);
+    const person = folk.personOf(first.object);
     if (dragon) burn(first, zombie);
     if (zombie) hit.add(zombie);
+    else if (person) folkHit.add(person);
     else addHole(first, direction, weapon.hole);
   }
   for (const zombie of hit) hurtZombie(zombie, weapon.damage);
-  if (hit.size > 0) markHit();
+  for (const person of folkHit) hurtFolk(person);
+  if (hit.size + folkHit.size > 0) markHit();
 }
 
 function markHit() {
@@ -526,6 +644,14 @@ function spray(dt) {
   for (const zombie of [...horde.zombies]) {
     const to = zombie.group.position.clone().setY(1.2).sub(muzzle);
     if (to.length() < FLAME_RANGE && to.angleTo(forward) < FLAME_ANGLE) hurtZombie(zombie, FLAME_DPS * dt);
+  }
+  for (const person of [...folk.people]) {
+    const to = person.group.position.clone().setY(1.2).sub(muzzle);
+    if (to.length() >= FLAME_RANGE || to.angleTo(forward) >= FLAME_ANGLE) continue;
+    person.burn = (person.burn || 0) + dt;
+    if (person.burn < 0.25) continue;
+    person.burn = 0;
+    hurtFolk(person);
   }
 }
 
@@ -584,7 +710,48 @@ const nearPill = () => pills.find((pill) => reachable(pill.model));
 
 let notice = { text: '', time: 0 };
 
+function showCrate(box) {
+  openBox = box;
+  cratePack.innerHTML = ['helmet', 'armor'].map((kind) => {
+    const item = box[kind] && keep(box[kind]);
+    return item
+      ? `<button class="slot" data-kind="${kind}"><img src="${item.icon}"><span>${item.name}</span></button>`
+      : '<button class="slot" disabled><span>空</span></button>';
+  }).join('');
+  cratePanel.hidden = false;
+  releasePlay();
+}
+
+function closeCrate() {
+  cratePanel.hidden = true;
+  openBox = null;
+  showMessage(isTouch ? '点击继续' : '点击继续');
+}
+
+function takeFromCrate(kind) {
+  if (!openBox) return;
+  const item = folk.take(openBox, kind);
+  if (!item) return;
+  keep(item);
+  if (!putStash(item) && !gear[kind]) gear[kind] = item;
+  if (!openBox.helmet && !openBox.armor) closeCrate();
+  else showCrate(openBox);
+}
+
+function lookedBox() {
+  raycaster.set(camera.position, camera.getWorldDirection(new THREE.Vector3()));
+  raycaster.near = 0.12;
+  raycaster.far = PICKUP_RANGE + 1.5;
+  const hit = raycaster.intersectObjects(folk.boxes.map((box) => box.group))[0];
+  raycaster.far = Infinity;
+  return hit && folk.boxOf(hit.object);
+}
+
 function pickUp() {
+  if (mode === 'loot') {
+    const box = folk.boxes.find((item) => reachable(item.group));
+    if (box) return showCrate(box);
+  }
   if (nearMachete()) {
     scene.remove(machete.pickup);
     removeCollider(machete.collider);
@@ -686,12 +853,21 @@ let asking = null;
 let extractLeft = 0;
 
 function startLootMode() {
-  horde.remove(boss);
+  if (lootStarted) return;
+  lootStarted = true;
+  healthMax = LOOT_HEALTH;
+  health = LOOT_HEALTH;
+  setHealth(1, lives);
+  for (const zombie of [...horde.zombies]) horde.remove(zombie);
   setBossHealth(0);
   openArena();
   player.position.set(0, 0, -22);
   player.revive(0);
+  player.group.visible = false;
   camera.rotation.set(0, Math.PI, 0);
+  for (const w of weapons) camera.add(w.model);
+  holdLootGun();
+  folk.spawnAll();
   place(0, new THREE.Vector3());
   lootHud.hidden = false;
   lootHud.textContent = '价值 0';
@@ -736,20 +912,29 @@ function updateLoot(dt) {
   }
 
   if (notice.time > 0) return;
+  const box = folk.boxes.find((item) => reachable(item.group));
   const safe = safes.find((item) => !item.open && reachable(item.model));
-  if (safe) hint.textContent = `大保险密码 ${safe.code}，${isTouch ? '点「拾取」' : '按 E'}输入`;
+  if (box) hint.textContent = isTouch ? '点「拾取」打开盒子' : '点击盒子，或按 E 打开';
+  else if (safe) hint.textContent = `大保险密码 ${safe.code}，${isTouch ? '点「拾取」' : '按 E'}输入`;
   else if (inside) hint.textContent = `撤离中 ${extractLeft.toFixed(1)} 秒`;
   else if (drops.some((item) => reachable(item.model))) hint.textContent = isTouch ? '点「拾取」捡起掉落物' : '按 E 捡起掉落物';
+}
+
+function enterLoot() {
+  lobby.hidden = true;
+  startLootMode();
+  msg.textContent = isTouch
+    ? '摸金模式：你在天龙城。走近掉落物点「拾取」。开火键开枪。打死的人会留下盒子，点「拾取」拿头盔和盔甲。走进绿色光柱停 10 秒撤离。点击开始'
+    : '摸金模式：你在天龙城。WASD 移动，E 捡掉落物，左键开枪，点击盒子拿头盔和盔甲，回车打开仓库。走进绿色光柱停 10 秒撤离。点击开始';
+  showMessage(msg.textContent);
 }
 
 function chooseMode(next) {
   mode = next;
   title.hidden = true;
   if (mode === 'loot') {
-    startLootMode();
-    msg.textContent = isTouch
-      ? '摸金模式：你在天龙城，双手正常。走近掉落物点「拾取」。大保险点「拾取」后输入密码。走进绿色光柱停 10 秒撤离。点击开始'
-      : '摸金模式：你在天龙城，双手正常。WASD 移动，E 捡掉落物，大保险旁按 E 输入密码，走进绿色光柱停 10 秒撤离。点击开始';
+    lobby.hidden = false;
+    return;
   }
   showMessage(msg.textContent);
 }
@@ -758,6 +943,29 @@ title.addEventListener('click', (e) => {
   e.stopPropagation();
   const next = e.target.dataset.mode;
   if (next) chooseMode(next);
+});
+lobby.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const map = e.target.dataset.map;
+  if (map) {
+    lobby.querySelectorAll('[data-map]').forEach((button) => button.classList.toggle('on', button.dataset.map === map));
+    return;
+  }
+  if (e.target.id === 'lobby-start') enterLoot();
+  if (e.target.id === 'lobby-stash') openStash();
+  if (e.target.id === 'lobby-shop') openShop();
+});
+shopPanel.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (e.target.closest('.back')) return closeShop();
+  const buy = e.target.closest('[data-buy]')?.dataset.buy;
+  if (buy) buyGood(buy);
+});
+cratePanel.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (e.target.closest('.back')) return closeCrate();
+  const kind = e.target.closest('[data-kind]')?.dataset.kind;
+  if (kind) takeFromCrate(kind);
 });
 document.getElementById('safe-ok').addEventListener('click', (e) => {
   e.stopPropagation();
@@ -775,7 +983,6 @@ safeCode.addEventListener('keydown', (e) => {
 });
 
 let playing = false;
-let mode = null;
 
 const isPlaying = () => (isTouch ? playing : document.pointerLockElement === renderer.domElement);
 
@@ -801,13 +1008,40 @@ function showMessage(text) {
 
 const scoreShown = () => msg.style.display === 'grid';
 
+function openStash() {
+  lobby.hidden = true;
+  shopPanel.hidden = true;
+  openMenu(menuState);
+  showMessage('');
+  releasePlay();
+}
+
+function openShop() {
+  shopGoods.innerHTML = [
+    ['helmet', '白色头盔', helmetIcon],
+    ['armor', '白色盔甲', armorIcon],
+    ['gun', 'P90', p90.icon],
+  ].map(([id, name, icon]) => `<div class="good"><img src="${icon}"><div>${name}</div><button type="button" data-buy="${id}">购买</button></div>`).join('');
+  shopPanel.hidden = false;
+}
+
+function closeShop() {
+  shopPanel.hidden = true;
+}
+
+function buyGood(kind) {
+  if (kind === 'gun') {
+    p90.owned = true;
+    putStash({ kind: 'gun', name: 'P90' });
+    return;
+  }
+  putStash(whiteGear(kind));
+}
+
 function toggleMenu() {
   if (isMenuOpen()) {
-    closeMenu();
-    if (isTouch) {
-      playing = true;
-      showMessage('');
-    } else {
+    menuState.close();
+    if (lootStarted && !isTouch) {
       showMessage('已暂停，点击继续');
       renderer.domElement.requestPointerLock();
     }
@@ -821,15 +1055,23 @@ function toggleMenu() {
 const keys = new Set();
 const touchMove = { x: 0, y: 0 };
 addEventListener('keydown', (e) => {
-  if (!mode || gameOver || !cutscene.hidden || !safePanel.hidden) return;
+  if (!mode || gameOver || !cutscene.hidden || !safePanel.hidden || !cratePanel.hidden || !shopPanel.hidden) return;
+  if (!lobby.hidden) {
+    if (e.code === 'Enter' && !e.repeat) {
+      e.preventDefault();
+      if (isMenuOpen()) menuState.close();
+      else openStash();
+    }
+    return;
+  }
   if (e.code === 'Enter') {
     e.preventDefault();
     if (!e.repeat) toggleMenu();
     return;
   }
   if (e.code === 'Escape' && isMenuOpen()) {
-    closeMenu();
-    showMessage('已暂停，点击继续');
+    menuState.close();
+    if (lootStarted) showMessage('已暂停，点击继续');
     return;
   }
   if (!isPlaying()) return;
@@ -837,7 +1079,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (slotOfKey(e.code) >= 0) useSlot(slotOfKey(e.code));
   if (THROW_KEYS.includes(e.code) && !e.repeat) throwSlot(THROW_KEYS.indexOf(e.code));
-  if (e.code === 'Digit1' && loadout.primary) selectWeapon(loadout.primary);
+  if (e.code === 'Digit1' && (mode === 'loot' ? p90.owned && gear.gun : loadout.primary)) selectWeapon(mode === 'loot' ? p90 : loadout.primary);
   if (e.code === 'Digit2' && loadout.secondary) selectWeapon(loadout.secondary);
   if (e.code === 'Digit3' && loadout.special) selectWeapon(loadout.special);
   if (e.code === 'KeyE') pickUp();
@@ -851,7 +1093,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('click', () => {
-  if (!mode || !title.hidden || !safePanel.hidden) return;
+  if (!mode || !title.hidden || !safePanel.hidden || !lobby.hidden || !cratePanel.hidden || !shopPanel.hidden) return;
   if (!cutscene.hidden) return;
   if (gameOver) {
     if (scoreShown()) location.reload();
@@ -860,11 +1102,15 @@ addEventListener('click', () => {
 // A touch screen does not always turn a tap into a click, so a touch going up on the message starts play too.
 addEventListener('pointerup', (e) => {
   if (e.pointerType !== 'touch' || !isTouch) return;
-  if (mode && title.hidden && safePanel.hidden && cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen()) startPlay();
+  if (mode && title.hidden && safePanel.hidden && lobby.hidden && cratePanel.hidden && shopPanel.hidden && cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen()) startPlay();
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousedown', (e) => {
   if (isTouch || !isPlaying() || e.button !== 0 || player.busy) return;
+  if (mode === 'loot') {
+    const box = lookedBox();
+    if (box && reachable(box.group)) return showCrate(box);
+  }
   aimTime = AIM_HOLD;
   if (weapon.sprays) firing = true;
   else shoot();
@@ -949,9 +1195,9 @@ function update(dt) {
   }
   if (healLeft > 0) {
     const step = Math.min(dt, healLeft);
-    health = Math.min(MAX_HEALTH, health + healRate * step);
+    health = Math.min(healthMax, health + healRate * step);
     healLeft -= step;
-    setHealth(health / MAX_HEALTH, lives);
+    setHealth(health / healthMax, lives);
   }
   if (player.armless && !machete.fused) ooze(dt);
   for (let i = 0; i < crateRespawns.length; i++) crateRespawns[i] -= dt;
@@ -975,17 +1221,24 @@ function update(dt) {
   if (spraying) spray(dt);
 
   const safe = inSafeZone(player.position.x, player.position.z);
-  horde.update(dt, { position: player.position, safe, alive: true });
-  if (mode !== 'loot') bossFight.update(dt, player, true);
-  if (mode === 'loot') updateLoot(dt);
+  if (mode === 'loot') {
+    folk.update(dt, { position: player.position, safe, alive: true });
+    updateLoot(dt);
+  } else {
+    horde.update(dt, { position: player.position, safe, alive: true });
+    bossFight.update(dt, player, true);
+  }
 }
 
 // A killer zombie bites the body once, flashing the screen red as the bite lands.
 function die(dt) {
   hint.textContent = '';
   flameLight.intensity = 0;
-  horde.update(dt, { position: player.position, safe: false, alive: false });
-  if (mode !== 'loot') bossFight.update(dt, player, false);
+  if (mode === 'loot') folk.update(dt, { position: player.position, safe: false, alive: false });
+  else {
+    horde.update(dt, { position: player.position, safe: false, alive: false });
+    bossFight.update(dt, player, false);
+  }
   player.update(dt);
 
   camera.position.lerp(death.eye, Math.min(1, dt * 2));
