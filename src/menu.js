@@ -117,6 +117,7 @@ function render() {
 }
 
 root.addEventListener('click', (e) => {
+  e.stopPropagation();
   const button = e.target.closest('button');
   const dataset = button?.dataset ?? {};
   if (!button) return;

@@ -302,7 +302,7 @@ const menuState = {
     else if (isTouch) {
       showMessage('');
       playing = true;
-    }
+    } else showMessage('已暂停，点击继续');
   },
 
   equip(gun) {
@@ -1080,7 +1080,7 @@ function buyGood(kind) {
 function toggleMenu() {
   if (isMenuOpen()) {
     menuState.close();
-    if (lootStarted && !isTouch) {
+    if (mode !== 'loot' && !isTouch) {
       showMessage('已暂停，点击继续');
       renderer.domElement.requestPointerLock();
     }
@@ -1104,7 +1104,14 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'Enter') {
     e.preventDefault();
-    if (!e.repeat) toggleMenu();
+    if (e.repeat) return;
+    if (mode === 'loot') {
+      if (!isMenuOpen()) {
+        openMenu(menuState);
+        showMessage('');
+        releasePlay();
+      }
+    } else toggleMenu();
     return;
   }
   if (e.code === 'Escape' && isMenuOpen()) {
