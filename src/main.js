@@ -1098,8 +1098,7 @@ addEventListener('keydown', (e) => {
   if (!lobby.hidden) {
     if (e.code === 'Enter' && !e.repeat) {
       e.preventDefault();
-      if (isMenuOpen()) menuState.close();
-      else openStash();
+      if (!isMenuOpen()) openStash();
     }
     return;
   }
@@ -1137,12 +1136,12 @@ addEventListener('click', () => {
   if (!cutscene.hidden) return;
   if (gameOver) {
     if (scoreShown()) location.reload();
-  } else if (!isPlaying() && !isMenuOpen()) startPlay();
+  } else if (!isPlaying() && !isMenuOpen() && (mode !== 'loot' || lootStarted)) startPlay();
 });
 // A touch screen does not always turn a tap into a click, so a touch going up on the message starts play too.
 addEventListener('pointerup', (e) => {
   if (e.pointerType !== 'touch' || !isTouch) return;
-  if (mode && title.hidden && safePanel.hidden && lobby.hidden && cratePanel.hidden && shopPanel.hidden && cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen()) startPlay();
+  if (mode && title.hidden && safePanel.hidden && lobby.hidden && cratePanel.hidden && shopPanel.hidden && cutscene.hidden && !gameOver && !isPlaying() && !isMenuOpen() && (mode !== 'loot' || lootStarted)) startPlay();
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousedown', (e) => {

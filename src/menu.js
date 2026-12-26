@@ -93,8 +93,8 @@ function renderLoot() {
         <div class="stash">${game.stash.map(stashCell).join('')}</div>
       </div>
     </div>
-    <p>把格子里的头盔、盔甲或枪拖到左边穿上 · 回车返回</p>
-    ${game.touch ? '<button class="back" data-close>返回游戏</button>' : ''}`;
+    <p>把格子里的头盔、盔甲或枪拖到左边穿上</p>
+    <button class="stash-back" data-close>返回</button>`;
 }
 
 function render() {
