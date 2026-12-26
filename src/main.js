@@ -169,6 +169,7 @@ const flamer = {
 const p90 = {
   name: 'P90', slot: 'primary', owned: false, model: createP90(), icon: renderIcon(sideView(createP90()), [256, 128]),
   damage: 1, pellets: 1, spread: 0.01, hole: 0.1, kick: 0.12, hold: [-0.08, 0.2, 0.28],
+  auto: true, wait: 0.08,
 };
 const weapons = [shotgun, pistol, flamer, p90];
 const loadout = { primary: null, secondary: pistol, special: flamer };
@@ -182,6 +183,7 @@ scene.add(flameLight);
 let weapon;
 let recoil = 0;
 let firing = false;
+let autoWait = 0;
 let aimTime = 0;
 let dragonShells = 0;
 let dragonLoaded = false;
@@ -207,6 +209,7 @@ function holdKnife() {
 
 function selectWeapon(next) {
   weapon = next;
+  firing = false;
   knife.out = false;
   knife.model.visible = false;
   for (const w of weapons) w.model.visible = w === weapon;
@@ -1151,7 +1154,11 @@ addEventListener('mousedown', (e) => {
   aimTime = AIM_HOLD;
   if (knife.out) slashKnife();
   else if (weapon.sprays) firing = true;
-  else shoot();
+  else if (weapon.auto) {
+    firing = true;
+    shoot();
+    autoWait = weapon.wait;
+  } else shoot();
 });
 addEventListener('mouseup', (e) => {
   if (!isTouch && e.button === 0) firing = false;
@@ -1257,6 +1264,13 @@ function update(dt) {
   const spraying = firing && weapon.sprays && !player.busy;
   flame(spraying);
   if (spraying) spray(dt);
+  if (firing && weapon.auto && !player.busy && !knife.out) {
+    autoWait -= dt;
+    if (autoWait <= 0) {
+      shoot();
+      autoWait = weapon.wait;
+    }
+  }
 
   const safe = inSafeZone(player.position.x, player.position.z);
   if (mode === 'loot') {
@@ -1308,7 +1322,11 @@ const touchUI = isTouch ? createTouchUI({
       aimTime = AIM_HOLD;
       if (knife.out) slashKnife();
       else if (weapon.sprays) firing = true;
-      else shoot();
+      else if (weapon.auto) {
+        firing = true;
+        shoot();
+        autoWait = weapon.wait;
+      } else shoot();
     } else firing = false;
   },
   weapon: (slot) => {
